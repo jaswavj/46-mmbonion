@@ -130,11 +130,16 @@ const PurchasePage: React.FC = () => {
   const qtyRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
+  const loadLookups = () =>
     inventoryApi.lookups().then((res) => {
       const data = invData<any>(res);
       setSuppliers(data.suppliers || []);
+      const next = String(data.nextInvoiceNo || '').trim();
+      setInvoiceNo(next || '1');
     }).catch((err) => toast.error(invError(err, 'Could not load lookups')));
+
+  useEffect(() => {
+    loadLookups();
   }, []);
 
   useEffect(() => {
@@ -328,10 +333,6 @@ const PurchasePage: React.FC = () => {
       toast.warning('Please select supplier name.');
       return false;
     }
-    if (!invoiceNo.trim()) {
-      toast.warning('Please enter invoice number.');
-      return false;
-    }
     if (mode !== '1' && !bankType) {
       toast.warning('Please select bank type.');
       return false;
@@ -383,13 +384,13 @@ const PurchasePage: React.FC = () => {
       toast.success(`Purchase saved. Bill No: ${prno}`);
       setConfirmOpen(false);
       setLines([]);
-      setInvoiceNo('');
       setCashPaid('0.000');
       setBankPaid('0.000');
       setExtra('0.000');
       setMode('1');
       setBankType('1');
       autoPay.current = true;
+      loadLookups();
     } catch (err) {
       toast.error(invError(err, 'Save failed'));
     } finally {
@@ -398,7 +399,7 @@ const PurchasePage: React.FC = () => {
   };
 
   return (
-    <div className="pos-wrap">
+    <div className="pos-wrap pur-entry">
       <div className="pos-top">
         <div className="pos-row" style={{ position: 'relative' }}>
           <div className="pos-fg" style={{ flex: 1 }}>
@@ -484,7 +485,53 @@ const PurchasePage: React.FC = () => {
         </div>
         );
       })()}
-      <div className="mst-table-wrap" style={{ flex: 1, margin: '6px 10px', background: 'var(--color-bg-surface)', borderRadius: 7 }}>
+      <div className="pur-phone-list">
+        {lines.length === 0 && (
+          <div className="pur-phone-empty">Search and add products</div>
+        )}
+        {lines.map((line) => {
+          const c = calcLine(line);
+          return (
+            <div key={line.key} className="pur-phone-line">
+              <button
+                className="mst-icon-btn danger"
+                type="button"
+                aria-label={`Remove ${line.name}`}
+                onClick={() => setLines((prev) => prev.filter((l) => l.key !== line.key))}
+              >
+                <i className="fas fa-trash" />
+              </button>
+              <div className="pur-phone-main">
+                <div className="pur-phone-head">
+                  <div className="pur-phone-name">{line.name}</div>
+                  <span className="pur-phone-net">{money(c.netTotal)}</span>
+                </div>
+                <div className="pur-phone-meta">
+                  <label>
+                    Qty
+                    <input className="mst-inp" type="number" min="0" step="0.001" value={line.qty} onChange={(e) => patch(line.key, 'qty', e.target.value)} />
+                  </label>
+                  <label>
+                    Cost
+                    <input className="mst-inp" type="number" step="0.001" value={line.cost} onChange={(e) => patch(line.key, 'cost', e.target.value)} />
+                  </label>
+                  <label>
+                    MRP
+                    <input className="mst-inp" type="number" step="0.001" value={line.mrp} onChange={(e) => patch(line.key, 'mrp', e.target.value)} />
+                  </label>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+        {lines.length > 0 && (
+          <div className="pur-phone-sum">
+            <span>Qty {money(sums.qty)}</span>
+            <strong>Net {money(sums.net)}</strong>
+          </div>
+        )}
+      </div>
+      <div className="mst-table-wrap pur-desktop-table" style={{ flex: 1, margin: '6px 10px', background: 'var(--color-bg-surface)', borderRadius: 7 }}>
         <table className="mst-table mst-table-wide">
           <thead>
             <tr>
@@ -597,7 +644,7 @@ const PurchasePage: React.FC = () => {
                 </div>
                 <div className="pos-fg">
                   <span className="pos-lbl pos-lbl-em">Invoice No.</span>
-                  <input className={`pos-inp pos-sel-em ${!invoiceNo.trim() ? 'pos-inp-warn' : ''}`} value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} />
+                  <input className="pos-inp pos-sel-em" value={invoiceNo} readOnly />
                 </div>
                 <div className="pos-fg">
                   <span className="pos-lbl pos-lbl-em">Invoice Date</span>

@@ -120,7 +120,16 @@ public class InventoryService {
                 "SELECT id, NAME AS name FROM configure_bank_details WHERE is_blocked = 0",
                 this::mapNamed
         ));
+        data.setNextInvoiceNo(nextInvoiceNo());
         return data;
+    }
+
+    private String nextInvoiceNo() {
+        Integer next = jdbcTemplate.queryForObject(
+                "SELECT COALESCE(MAX(CAST(invno AS UNSIGNED)), 0) + 1 FROM prod_purchase WHERE invno REGEXP '^[0-9]+$'",
+                Integer.class
+        );
+        return String.valueOf(next == null || next < 1 ? 1 : next);
     }
 
     public List<String> searchProductNames(String term) {
@@ -190,9 +199,8 @@ public class InventoryService {
         if (request.getSupplierId() == null || request.getSupplierId() <= 0) {
             throw new RuntimeException("Please select supplier name.");
         }
-        if (request.getInvoiceNo() == null || request.getInvoiceNo().isBlank()) {
-            throw new RuntimeException("Please enter invoice number.");
-        }
+        String requestedInvoiceNo = request.getInvoiceNo() == null ? "" : request.getInvoiceNo().trim();
+        final String invoiceNo = requestedInvoiceNo.isBlank() ? nextInvoiceNo() : requestedInvoiceNo;
         if (request.getInvoiceDate() == null || request.getInvoiceDate().isBlank()) {
             throw new RuntimeException("Please select invoice date.");
         }
@@ -239,7 +247,7 @@ public class InventoryService {
                     Statement.RETURN_GENERATED_KEYS
             );
             ps.setString(1, purchaseNo);
-            ps.setString(2, request.getInvoiceNo().trim());
+            ps.setString(2, invoiceNo);
             ps.setString(3, request.getInvoiceDate());
             ps.setDouble(4, grandTotal);
             ps.setDouble(5, paid);

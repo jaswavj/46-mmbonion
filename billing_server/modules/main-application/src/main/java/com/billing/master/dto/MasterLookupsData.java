@@ -11,4 +11,5 @@ public class MasterLookupsData {
     private List<NamedItemData> brands;
     private List<UnitData> units;
     private List<ProductOptionData> products;
+    private String nextProductCode;
 }

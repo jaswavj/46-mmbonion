@@ -71,7 +71,16 @@ public class MasterService {
         data.setBrands(brandsAll());
         data.setUnits(activeUnits());
         data.setProducts(productOptions());
+        data.setNextProductCode(nextProductCode());
         return data;
+    }
+
+    private String nextProductCode() {
+        Integer next = jdbcTemplate.queryForObject(
+                "SELECT COALESCE(MAX(CAST(code AS UNSIGNED)), 0) + 1 FROM prod_product WHERE code REGEXP '^[0-9]+$'",
+                Integer.class
+        );
+        return String.valueOf(next == null || next < 1 ? 1 : next);
     }
 
     public List<NamedItemData> categoriesAll() {
@@ -353,7 +362,8 @@ public class MasterService {
         if (request.getUnitId() == null || request.getUnitId() <= 0) {
             throw new RuntimeException("Unit is required");
         }
-        String code = request.getCode() == null || request.getCode().isBlank() ? "0" : request.getCode().trim();
+        String requestedCode = request.getCode() == null ? "" : request.getCode().trim();
+        final String code = requestedCode.isBlank() || "0".equals(requestedCode) ? nextProductCode() : requestedCode;
         double costValue = nz(request.getCost());
         double mrpValue = nz(request.getMrp());
         double commissionValue = nz(request.getCommission());

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
 import { masterApi, masterData, masterError, masterPage } from '../../../api/master/master-api-service';
 import ListPagination, { DEFAULT_PAGE_SIZE } from '../../components/ListPagination';
@@ -51,14 +51,21 @@ const defaultBrandId = (brands: Named[]) => {
 };
 
 const defaultUnitId = (units: Unit[]) => {
-  const nos = units.find((u) => /^(nos|pcs)$/i.test(u.name));
-  return nos ? String(nos.id) : '';
+  const kg = units.find((u) => /^(kg|kgs)$/i.test(u.name));
+  return kg ? String(kg.id) : '';
 };
 
-const blankForm = (lookups: { brands: Named[]; units: Unit[] }) => ({
+const defaultCategoryId = (categories: Named[]) => {
+  const veg = categories.find((c) => /veg[ei]tables?/i.test(c.name));
+  return veg ? String(veg.id) : '';
+};
+
+const blankForm = (lookups: { categories: Named[]; brands: Named[]; units: Unit[] }, nextCode = '') => ({
   ...emptyForm,
+  categoryId: defaultCategoryId(lookups.categories),
   brandId: defaultBrandId(lookups.brands),
   unitId: defaultUnitId(lookups.units),
+  code: nextCode || '1',
 });
 
 const ProductPage: React.FC = () => {
@@ -72,11 +79,20 @@ const ProductPage: React.FC = () => {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
   const [form, setForm] = useState(emptyForm);
+  const [nextCode, setNextCode] = useState('1');
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
   const [otherOpen, setOtherOpen] = useState(false);
+  const nameRef = useRef<HTMLInputElement>(null);
 
-  const loadLookups = async () => {
+  const focusName = () => {
+    requestAnimationFrame(() => {
+      nameRef.current?.focus();
+      nameRef.current?.select();
+    });
+  };
+
+  const loadLookups = async (resetForm = false) => {
     try {
       const lookup = masterData<any>(await masterApi.lookups());
       const nextLookups = {
@@ -84,13 +100,27 @@ const ProductPage: React.FC = () => {
         brands: lookup.brands || [],
         units: lookup.units || [],
       };
+      const code = String(lookup.nextProductCode || '').trim() || '1';
       setLookups(nextLookups);
+      setNextCode(code);
       setForm((prev) => {
-        if (prev.id) return prev;
+        if (!resetForm && prev.id) return prev;
         return {
-          ...prev,
-          brandId: prev.brandId || defaultBrandId(nextLookups.brands),
-          unitId: prev.unitId || defaultUnitId(nextLookups.units),
+          ...blankForm(nextLookups, code),
+          ...(resetForm ? {} : {
+            categoryId: prev.categoryId || defaultCategoryId(nextLookups.categories),
+            name: prev.name,
+            cost: prev.cost,
+            mrp: prev.mrp,
+            gst: prev.gst,
+            hsn: prev.hsn,
+            commission: prev.commission,
+            discType: prev.discType,
+            discount: prev.discount,
+            brandId: prev.brandId || defaultBrandId(nextLookups.brands),
+            unitId: prev.unitId || defaultUnitId(nextLookups.units),
+            code: prev.code || code,
+          }),
         };
       });
     } catch (err) {
@@ -192,9 +222,10 @@ const ProductPage: React.FC = () => {
         });
         toast.success(form.id ? `${heads.head3} updated` : `${heads.head3} added`);
       }
-      setForm(blankForm(lookups));
       setOtherOpen(false);
       await refreshProducts();
+      await loadLookups(true);
+      focusName();
     } catch (err) {
       toast.error(masterError(err, 'Save failed'));
     } finally {
@@ -231,23 +262,21 @@ const ProductPage: React.FC = () => {
                 ))}
               </select>
             </div>
-            <div className="mst-fg span-2">
+            <div className="mst-fg">
               <label>{heads.head3} Name <span className="req">*</span></label>
-              <input className="mst-inp" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              <input ref={nameRef} className="mst-inp" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             </div>
             <div className="mst-fg">
-              <label>{heads.head3} Code</label>
-              <input className="mst-inp" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />
-            </div>
-            <div className="mst-fg">
-              <label>GST %</label>
-              <select className="mst-sel" value={form.gst} onChange={(e) => setForm({ ...form, gst: e.target.value })}>
-                <option value="0">0%</option>
-                <option value="5">5%</option>
-                <option value="12">12%</option>
-                <option value="18">18%</option>
-                <option value="28">28%</option>
+              <label>Unit/Size <span className="req">*</span></label>
+              <select className="mst-sel" value={form.unitId} onChange={(e) => setForm({ ...form, unitId: e.target.value })}>
+                <option value="">Select Unit/Size</option>
+                {lookups.units.map((u) => (
+                  <option key={u.id} value={u.id}>{u.name}</option>
+                ))}
               </select>
+              {convFactor > 0 && (
+                <span className="mst-note">Conversion: {convUnitName} ({convFactor} per {selectedUnit?.name})</span>
+              )}
             </div>
             <div className="mst-fg">
               <label>Cost Price <span className="req">*</span></label>
@@ -267,20 +296,22 @@ const ProductPage: React.FC = () => {
               {otherOpen && (
                 <div className="mst-other-body">
                   <div className="mst-fg">
-                    <label>HSN Code</label>
-                    <input className="mst-inp" value={form.hsn} onChange={(e) => setForm({ ...form, hsn: e.target.value })} />
+                    <label>{heads.head3} Code</label>
+                    <input className="mst-inp" value={form.code} readOnly={!form.id} onChange={(e) => setForm({ ...form, code: e.target.value })} />
                   </div>
                   <div className="mst-fg">
-                    <label>Unit/Size <span className="req">*</span></label>
-                    <select className="mst-sel" value={form.unitId} onChange={(e) => setForm({ ...form, unitId: e.target.value })}>
-                      <option value="">Select Unit/Size</option>
-                      {lookups.units.map((u) => (
-                        <option key={u.id} value={u.id}>{u.name}</option>
-                      ))}
+                    <label>GST %</label>
+                    <select className="mst-sel" value={form.gst} onChange={(e) => setForm({ ...form, gst: e.target.value })}>
+                      <option value="0">0%</option>
+                      <option value="5">5%</option>
+                      <option value="12">12%</option>
+                      <option value="18">18%</option>
+                      <option value="28">28%</option>
                     </select>
-                    {convFactor > 0 && (
-                      <span className="mst-note">Conversion: {convUnitName} ({convFactor} per {selectedUnit?.name})</span>
-                    )}
+                  </div>
+                  <div className="mst-fg">
+                    <label>HSN Code</label>
+                    <input className="mst-inp" value={form.hsn} onChange={(e) => setForm({ ...form, hsn: e.target.value })} />
                   </div>
                   <div className="mst-fg">
                     <label>Commission (Rs)</label>
@@ -325,7 +356,7 @@ const ProductPage: React.FC = () => {
                 {form.id ? 'Update' : `Add ${heads.head3}`}
               </button>
               {form.id > 0 && (
-                <button className="mst-btn mst-btn-outline" type="button" onClick={() => { setForm(blankForm(lookups)); setOtherOpen(false); }}>
+                <button className="mst-btn mst-btn-outline" type="button" onClick={() => { setForm(blankForm(lookups, nextCode)); setOtherOpen(false); }}>
                   Cancel
                 </button>
               )}

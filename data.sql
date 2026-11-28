@@ -82,7 +82,7 @@ CREATE TABLE `company_details` (
 /*Data for the table `company_details` */
 
 insert  into `company_details`(`id`,`shop_name`,`address`,`gstin`,`print_type`,`bank_details`,`barcode_printer`,`billing_type`,`barcode_per_row`,`barcode_width_mm`,`barcode_height_mm`,`printer_name`,`thermal_print_type`,`thermal_txt_file`,`is_editable_price`) values 
-(2,'MMB','S/O M. MUSTHAFA\nONION MERCHANT & SUPPLIER \nWHOLESALE & RETAIL\n97,98, VALLAMPURI AMMAN KOVIL STREET \nNEAR NAINARKULAM MARKET\nTIRUNELVELI - TOWN','ASDFFD223SDDDDF',2,'Bank Details','AP4909',1,3,50,30,'',1,0,0);
+(2,'MMB','S/O M. MUSTHAFA\nONION MERCHANT & SUPPLIER \nWHOLESALE & RETAIL\n97,98, VALLAMPURI AMMAN KOVIL STREET \nNEAR NAINARKULAM MARKET\nTIRUNELVELI - TOWN','ASDFFD223SDDDDF',2,'Bank Details','AP4909',2,3,50,30,'',1,0,0);
 
 /*Table structure for table `configure_bank_details` */
 
@@ -333,9 +333,17 @@ CREATE TABLE `prod_batch` (
   KEY `prod` (`product_id`),
   KEY `disc` (`disc_type`),
   KEY `uid` (`uid`)
-) ENGINE=InnoDB DEFAULT CHARSET=latin1;
+) ENGINE=InnoDB AUTO_INCREMENT=7 DEFAULT CHARSET=latin1;
 
 /*Data for the table `prod_batch` */
+
+insert  into `prod_batch`(`id`,`name`,`product_id`,`cost`,`mrp`,`commission`,`stock`,`disc_type`,`discount`,`date`,`time`,`added_stock`,`uid`) values 
+(1,'Z1',1,100.000,200.000,0.000,0.00,0,0.000,'2026-11-28','11:21:55',0.00,1),
+(2,'Z2',2,100.000,200.000,0.000,0.00,0,0.000,'2026-11-28','11:22:06',0.00,1),
+(3,'Z3',3,100.000,200.000,0.000,0.00,0,0.000,'2026-11-28','11:22:45',0.00,1),
+(4,'Z4',4,100.000,200.000,0.000,0.00,0,0.000,'2026-11-28','11:23:43',0.00,1),
+(5,'Z5',5,100.000,200.000,0.000,0.00,0,0.000,'2026-11-28','11:23:50',0.00,1),
+(6,'Z6',6,100.000,200.000,0.000,0.00,0,0.000,'2026-11-28','11:23:58',0.00,1);
 
 /*Table structure for table `prod_batch_updated` */
 
@@ -646,9 +654,12 @@ CREATE TABLE `prod_brands` (
   `time` time NOT NULL,
   `is_active` int DEFAULT '1',
   PRIMARY KEY (`id`,`name`)
-) ENGINE=InnoDB DEFAULT CHARSET=latin1;
+) ENGINE=InnoDB AUTO_INCREMENT=2 DEFAULT CHARSET=latin1;
 
 /*Data for the table `prod_brands` */
+
+insert  into `prod_brands`(`id`,`name`,`date`,`time`,`is_active`) values 
+(1,'Others','2026-11-28','10:26:19',1);
 
 /*Table structure for table `prod_category` */
 
@@ -661,9 +672,12 @@ CREATE TABLE `prod_category` (
   `time` time NOT NULL,
   `is_active` int DEFAULT '1',
   PRIMARY KEY (`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=latin1;
+) ENGINE=InnoDB AUTO_INCREMENT=2 DEFAULT CHARSET=latin1;
 
 /*Data for the table `prod_category` */
+
+insert  into `prod_category`(`id`,`name`,`date`,`time`,`is_active`) values 
+(1,'Vegitables','2026-11-28','10:26:15',1);
 
 /*Table structure for table `prod_cheque_allocation` */
 
@@ -788,9 +802,17 @@ CREATE TABLE `prod_lifecycle` (
   KEY `uid` (`uid`),
   KEY `stock` (`stockAdjType`),
   KEY `billId` (`bill_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=latin1;
+) ENGINE=InnoDB AUTO_INCREMENT=7 DEFAULT CHARSET=latin1;
 
 /*Data for the table `prod_lifecycle` */
+
+insert  into `prod_lifecycle`(`id`,`bill_id`,`batch_id`,`product_id`,`stock_in`,`stock_out`,`stock_now`,`is_zero_stock_bill`,`notes`,`date`,`time`,`uid`,`stock_type`,`stockAdjType`) values 
+(1,0,1,1,0.00,0.00,0.00,0,'WHILE ADD PRODUCT','2026-11-28','11:21:55',1,1,0),
+(2,0,2,2,0.00,0.00,0.00,0,'WHILE ADD PRODUCT','2026-11-28','11:22:06',1,1,0),
+(3,0,3,3,0.00,0.00,0.00,0,'WHILE ADD PRODUCT','2026-11-28','11:22:45',1,1,0),
+(4,0,4,4,0.00,0.00,0.00,0,'WHILE ADD PRODUCT','2026-11-28','11:23:43',1,1,0),
+(5,0,5,5,0.00,0.00,0.00,0,'WHILE ADD PRODUCT','2026-11-28','11:23:50',1,1,0),
+(6,0,6,6,0.00,0.00,0.00,0,'WHILE ADD PRODUCT','2026-11-28','11:23:58',1,1,0);
 
 /*Table structure for table `prod_order` */
 
@@ -850,9 +872,17 @@ CREATE TABLE `prod_product` (
   KEY `brand` (`brand_id`),
   KEY `uid` (`uid`),
   KEY `unit` (`unit_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=latin1;
+) ENGINE=InnoDB AUTO_INCREMENT=7 DEFAULT CHARSET=latin1;
 
 /*Data for the table `prod_product` */
+
+insert  into `prod_product`(`id`,`name`,`code`,`category_id`,`brand_id`,`unit_id`,`hsn`,`uid`,`date`,`time`,`is_active`,`gst`) values 
+(1,'ONION','1',1,1,3,NULL,1,'2026-11-28','11:21:55',1,0),
+(2,'SMALL ONION','2',1,1,3,NULL,1,'2026-11-28','11:22:06',1,0),
+(3,'GINGER','3',1,1,3,NULL,1,'2026-11-28','11:22:45',1,0),
+(4,'GARLIC','4',1,1,3,NULL,1,'2026-11-28','11:23:43',1,0),
+(5,'COCONUT','5',1,1,3,NULL,1,'2026-11-28','11:23:50',1,0),
+(6,'TOMATO','6',1,1,3,NULL,1,'2026-11-28','11:23:58',1,0);
 
 /*Table structure for table `prod_product_components` */
 

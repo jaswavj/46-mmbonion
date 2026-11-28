@@ -84,6 +84,11 @@ const BillingPage: React.FC = () => {
   const [menuProducts, setMenuProducts] = useState<Product[]>([]);
   const [menuCategory, setMenuCategory] = useState(0);
   const [menuQuery, setMenuQuery] = useState('');
+  const [phoneOrderOpen, setPhoneOrderOpen] = useState(false);
+  const [menuPick, setMenuPick] = useState<Product | null>(null);
+  const [menuQty, setMenuQty] = useState('1');
+  const [menuUnit, setMenuUnit] = useState('');
+  const menuQtyRef = useRef<HTMLInputElement>(null);
 
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -94,8 +99,8 @@ const BillingPage: React.FC = () => {
   const [exchangePoint, setExchangePoint] = useState(0);
   const [exchangeUsed, setExchangeUsed] = useState(0);
   const [bypassCap, setBypassCap] = useState(false);
-  const [isTaxBill, setIsTaxBill] = useState(true);
-  const [isCommission, setIsCommission] = useState(false);
+  const [isTaxBill] = useState(true);
+  const [isCommission] = useState(false);
 
   const [search, setSearch] = useState('');
   const [nameHits, setNameHits] = useState<string[]>([]);
@@ -109,7 +114,6 @@ const BillingPage: React.FC = () => {
   const hitRef = useRef<HTMLButtonElement>(null);
   const qtyRef = useRef<HTMLInputElement>(null);
   const custPhoneRef = useRef<HTMLInputElement>(null);
-  const taxBillRef = useRef<HTMLInputElement>(null);
   const custHitRef = useRef<HTMLButtonElement>(null);
   const custSearchSeq = useRef(0);
   const autoPay = useRef(true);
@@ -141,7 +145,6 @@ const BillingPage: React.FC = () => {
   const [holdNo, setHoldNo] = useState('');
 
   const [saveOpen, setSaveOpen] = useState(false);
-  const [keysOpen, setKeysOpen] = useState(false);
   const [orderOpen, setOrderOpen] = useState(false);
   const [orders, setOrders] = useState<any[]>([]);
   const [orderId, setOrderId] = useState(0);
@@ -179,6 +182,15 @@ const BillingPage: React.FC = () => {
       }
     }).catch(() => undefined);
   }, [billingType]);
+
+  useEffect(() => {
+    if (!menuPick) return;
+    const t = window.setTimeout(() => {
+      menuQtyRef.current?.focus();
+      menuQtyRef.current?.select();
+    }, 30);
+    return () => window.clearTimeout(t);
+  }, [menuPick]);
 
   useEffect(() => {
     const billNo = (searchParams.get('edit') || '').trim();
@@ -220,8 +232,6 @@ const BillingPage: React.FC = () => {
         setCustomerName(empty(data.customerName));
         setCustomerPhone(empty(data.customerPhone));
         setCustomerId(data.customerId || 0);
-        setIsTaxBill(data.isTaxBill === 1);
-        setIsCommission(data.isEligibleForCommission === 1 || items.some((item) => (item.commission || 0) > 0));
         setExtraDisc(String(data.extraDisc || 0));
         setMode(String(data.paymentMode || 1));
         setPayType(String(data.paymentType || 1));
@@ -339,7 +349,6 @@ const BillingPage: React.FC = () => {
     setCustomerPhone(c.phone === '-' ? '' : c.phone);
     setExchangePoint(c.exchangePoint || 0);
     setExchangeUsed(0);
-    if (c.isEligibleForCommission === 1) setIsCommission(true);
     clearCustSuggest();
   };
 
@@ -361,7 +370,6 @@ const BillingPage: React.FC = () => {
       if (pick) pickCustomer(pick);
       if (e.key === 'Tab') {
         if (field === 'name') custPhoneRef.current?.focus();
-        else taxBillRef.current?.focus();
       }
     }
   };
@@ -591,49 +599,106 @@ const BillingPage: React.FC = () => {
     searchRef.current?.focus();
   };
 
-  const addMenuProduct = (p: Product) => {
-    const unitPrice = Number(p.mrp ?? 0);
+  const openMenuQty = (p: Product) => {
+    const existing = lines.find((l) => l.productId === p.id);
+    const unit = (p.unitName || '').toLowerCase();
+    const kg = unit === 'kg' || unit === 'kgs';
+    setMenuPick(p);
+    setMenuQty(existing && existing.displayQty > 0 ? String(existing.displayQty) : '1');
+    setMenuUnit(kg ? (existing?.displayUnit?.toLowerCase() === 'gram' ? 'gram' : 'kg') : '');
+  };
+
+  const confirmMenuQty = () => {
+    if (!menuPick) return;
+    const qtyInput = parseFloat(menuQty);
+    if (!qtyInput || qtyInput <= 0) {
+      toast.error('Enter quantity');
+      return;
+    }
+    const unitPrice = Number(menuPick.mrp ?? 0);
     if (!Number.isFinite(unitPrice)) {
       toast.error('Enter quantity and price');
       return;
     }
-    const already = addedQty(p.id);
-    const available = (p.stock ?? 0) - already;
-    if (!canBillWithoutStock && 1 > available) {
+    const unitName = (menuPick.unitName || '').toLowerCase();
+    let actualQty = qtyInput;
+    if ((unitName === 'kg' || unitName === 'kgs') && menuUnit === 'gram') {
+      actualQty = qtyInput / 1000;
+    }
+    const existing = lines.find((l) => l.productId === menuPick.id);
+    const alreadyOthers = lines
+      .filter((l) => l.productId === menuPick.id && l.key !== existing?.key)
+      .reduce((s, l) => s + l.qty, 0);
+    const available = (menuPick.stock ?? 0) - alreadyOthers;
+    if (!canBillWithoutStock && actualQty > available) {
       toast.warn(`Stock limit. Available to add: ${available}`);
       return;
     }
-    const existing = lines.find((l) => l.productId === p.id);
-    if (existing) {
-      updateLineQtyPrice(existing.key, existing.qty + 1, existing.price);
-      return;
-    }
+    const product = menuPick;
+    const unitChoice = menuUnit;
     const stamp = linesStampRef.current;
     setLines((prev) => {
       if (linesStampRef.current !== stamp) return prev;
-      return [...prev, buildLine(p, 1, unitPrice, '', prev.reduce((m, l) => Math.max(m, l.key), 0) + 1)];
+      const current = prev.find((l) => l.productId === product.id);
+      if (current) {
+        return prev.map((line) => {
+          if (line.key !== current.key) return line;
+          const subtotal = actualQty * line.price;
+          let discInput = line.discInput;
+          if (line.discType === 2) discInput = Math.min(100, discInput);
+          else discInput = Math.min(subtotal, discInput);
+          const discount = line.discType === 2 ? (subtotal * discInput) / 100 : discInput;
+          const commission = isCommission ? line.commissionPer * actualQty : 0;
+          const built = buildLine(product, qtyInput, line.price, unitChoice, line.key);
+          return { ...built, discType: line.discType, discInput, discount, commission, total: subtotal - discount - commission };
+        });
+      }
+      const key = prev.reduce((m, l) => Math.max(m, l.key), 0) + 1;
+      return [...prev, buildLine(product, qtyInput, unitPrice, unitChoice, key)];
     });
     if (editingHoldIdRef.current <= 0) clearHoldTracking();
+    setMenuPick(null);
+    setMenuQty('1');
+    setMenuUnit('');
   };
 
   const lineAmount = (line: Line) => (isCommission ? line.total : line.qty * line.price - line.discount);
 
   const changeMenuQty = (line: Line, delta: number) => {
-    const next = line.qty + delta;
-    if (next <= 0) {
+    const gram = (line.displayUnit || '').toLowerCase() === 'gram';
+    const nextDisplay = (gram ? line.displayQty : line.qty) + delta;
+    if (nextDisplay <= 0) {
       removeLine(line.key);
       return;
     }
+    const nextQty = gram ? nextDisplay / 1000 : nextDisplay;
     if (delta > 0) {
       const product = menuProducts.find((p) => p.id === line.productId);
       const already = addedQty(line.productId);
       const available = (product?.stock ?? 0) - already;
-      if (!canBillWithoutStock && 1 > available) {
+      if (!canBillWithoutStock && nextQty - line.qty > available) {
         toast.warn(`Stock limit. Available to add: ${available}`);
         return;
       }
     }
-    updateLineQtyPrice(line.key, next, line.price);
+    setLines((prev) => prev.map((row) => {
+      if (row.key !== line.key) return row;
+      const subtotal = nextQty * row.price;
+      let discInput = row.discInput;
+      if (row.discType === 2) discInput = Math.min(100, discInput);
+      else discInput = Math.min(subtotal, discInput);
+      const discount = row.discType === 2 ? (subtotal * discInput) / 100 : discInput;
+      const commission = isCommission ? row.commissionPer * nextQty : 0;
+      return {
+        ...row,
+        qty: nextQty,
+        displayQty: nextDisplay,
+        discInput,
+        discount,
+        commission,
+        total: subtotal - discount - commission,
+      };
+    }));
   };
 
   const updateLineDisc = (key: number, discType: 1 | 2, discInput: number) => {
@@ -736,8 +801,6 @@ const BillingPage: React.FC = () => {
     setExchangePoint(0);
     setExchangeUsed(0);
     setBypassCap(false);
-    setIsTaxBill(true);
-    setIsCommission(false);
     setExtraDisc('0');
     setMode('1');
     setPayType('1');
@@ -888,24 +951,15 @@ const BillingPage: React.FC = () => {
     return [];
   };
 
-  const applyHoldForm = (header: any, items: any[]) => {
+  const applyHoldForm = (header: any) => {
     const name = header?.customerName ?? header?.cusName;
     const phone = header?.customerPhone ?? header?.cusPhn;
     const extraValue = header?.extraDiscount ?? header?.extraDisc ?? 0;
-    const anyGst = items.some((item) => Number(item?.gst) > 0);
-    const commissionFromTotal = items.some((item) => {
-      const net = Number(item?.qty) * Number(item?.price) - Number(item?.discount || 0);
-      return Number(item?.total) + 0.05 < net;
-    });
-    const taxFlag = header?.isTaxBill;
-    const commissionFlag = header?.isCommission ?? header?.isEligibleForCommission;
     setCustomerName(dashToEmpty(name));
     setCustomerPhone(dashToEmpty(phone));
     setCustomerId(Number(header?.customerId) || 0);
     setBypassCap(true);
     setExtraDisc(String(extraValue || 0));
-    setIsTaxBill(taxFlag === 0 || taxFlag === false ? false : (taxFlag === 1 || taxFlag === true || anyGst));
-    setIsCommission(commissionFlag === 1 || commissionFlag === true || commissionFromTotal);
     saleTouchGenRef.current = cartGenRef.current;
   };
 
@@ -932,7 +986,7 @@ const BillingPage: React.FC = () => {
     editingHoldIdRef.current = holdId;
     setQuotationId(holdId);
     setHoldNo(holdMeta.billDisplay);
-    applyHoldForm(holdMeta, []);
+    applyHoldForm(holdMeta);
     setHoldOpen(false);
 
     let items: any[];
@@ -997,7 +1051,7 @@ const BillingPage: React.FC = () => {
     setQuotationId(holdId);
     setHoldNo(holdMeta.billDisplay);
     const header = res?.data && !Array.isArray(res.data) ? { ...holdMeta, ...res.data } : holdMeta;
-    if (holdStillCurrent()) applyHoldForm(header, items);
+    if (holdStillCurrent()) applyHoldForm(header);
     toast.success(mode === 'edit' ? `Editing hold ${holdMeta.billDisplay}` : 'Hold loaded into bill');
   };
 
@@ -1012,13 +1066,6 @@ const BillingPage: React.FC = () => {
     } catch {
       toast.error('Could not load hold print');
     }
-  };
-
-  const openExchange = () => {
-    const no = (savedNo || editBillNo || '').trim();
-    navigate(no
-      ? `${routerPathNames.admin.exchange}?billNo=${encodeURIComponent(no)}`
-      : routerPathNames.admin.exchange);
   };
 
   const openDupe = async () => {
@@ -1159,7 +1206,6 @@ const BillingPage: React.FC = () => {
     setSavedNo('');
     clearHoldTracking();
     setSaveOpen(false);
-    setKeysOpen(false);
     setOrderOpen(false);
     setHoldOpen(false);
     setDupeOpen(false);
@@ -1170,6 +1216,9 @@ const BillingPage: React.FC = () => {
     setDupeNo('');
     setMenuCategory(0);
     setMenuQuery('');
+    setMenuPick(null);
+    setMenuQty('1');
+    setMenuUnit('');
     setEditBillId(0);
     setEditBillNo('');
     setCancelOpen(false);
@@ -1209,6 +1258,12 @@ const BillingPage: React.FC = () => {
   };
 
   const kgProduct = pending && ['kg', 'kgs'].includes((pending.unitName || '').toLowerCase());
+  const menuKg = !!menuPick && ['kg', 'kgs'].includes((menuPick.unitName || '').toLowerCase());
+  const menuUnitLabel = !menuPick
+    ? ''
+    : menuKg
+      ? (menuUnit === 'gram' ? 'Gram' : 'KG')
+      : (menuPick.convertionUnit || menuPick.unitName || '').trim();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1282,9 +1337,12 @@ const BillingPage: React.FC = () => {
                 <div className="cafe-empty">No products in this category</div>
               )}
               {visibleProducts.map((p) => {
-                const qtyInCart = addedQty(p.id);
-                const selected = qtyInCart > 0;
-                const oos = (p.stock ?? 0) <= 0;
+                const cartLines = lines.filter((l) => l.productId === p.id);
+                const qtyInCart = cartLines.reduce((s, l) => s + (l.displayQty || l.qty), 0);
+                const selected = cartLines.length > 0;
+                const stockQty = Number(p.stock ?? 0);
+                const oos = stockQty <= 0;
+                const stockText = stockQty % 1 === 0 ? String(stockQty) : stockQty.toFixed(2);
                 return (
                   <div
                     key={p.id}
@@ -1292,11 +1350,11 @@ const BillingPage: React.FC = () => {
                     tabIndex={0}
                     className={`cafe-card${selected ? ' in' : ''}`}
                     style={{ backgroundColor: '#fff' }}
-                    onClick={() => addMenuProduct(p)}
+                    onClick={() => openMenuQty(p)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        addMenuProduct(p);
+                        openMenuQty(p);
                       }
                     }}
                   >
@@ -1304,18 +1362,27 @@ const BillingPage: React.FC = () => {
                     <span className="cafe-card-icon"><CafeItemIcon /></span>
                     <span className="cafe-card-name">{p.name}</span>
                     <span className="cafe-card-price">{rupee(p.mrp)}</span>
-                    {oos && <span className="cafe-card-oos">Out of stock</span>}
+                    <span className={`cafe-card-stock${oos ? ' oos' : ''}`}>
+                      {oos ? 'Out of stock' : `Stock ${stockText}${p.unitName ? ` ${p.unitName}` : ''}`}
+                    </span>
                   </div>
                 );
               })}
             </div>
           </div>
 
-          <aside className="cafe-order">
-            <div className="cafe-order-head">
-              <h3>Order</h3>
+          <aside className={`cafe-order${phoneOrderOpen ? ' open' : ''}`}>
+            <button
+              type="button"
+              className="cafe-order-head"
+              aria-expanded={phoneOrderOpen}
+              onClick={() => {
+                if (window.matchMedia('(max-width: 900px)').matches) setPhoneOrderOpen((open) => !open);
+              }}
+            >
+              <h3><i className="fas fa-chevron-up cafe-order-caret" aria-hidden="true" />Order</h3>
               <span className="cafe-order-count">{lines.length} {lines.length === 1 ? 'item' : 'items'}</span>
-            </div>
+            </button>
             <div className="cafe-order-list">
               {lines.length === 0 && (
                 <div className="cafe-order-empty">Tap a product to add it</div>
@@ -1328,7 +1395,10 @@ const BillingPage: React.FC = () => {
                   </div>
                   <div className="cafe-stepper">
                     <button type="button" className="cafe-step cafe-step-minus" onClick={() => changeMenuQty(line, -1)}>-</button>
-                    <span>{line.displayQty % 1 === 0 ? line.displayQty : line.displayQty.toFixed(2)}</span>
+                    <span>
+                      {line.displayQty % 1 === 0 ? line.displayQty : line.displayQty.toFixed(2)}
+                      {line.displayUnit ? <small className="cafe-step-unit">{line.displayUnit}</small> : null}
+                    </span>
                     <button type="button" className="cafe-step cafe-step-plus" onClick={() => changeMenuQty(line, 1)}>+</button>
                   </div>
                   <div className="cafe-line-total">{rupee(lineAmount(line))}</div>
@@ -1345,9 +1415,7 @@ const BillingPage: React.FC = () => {
                 {!editBillId && (
                   <button className="pos-btn pos-btn-outline" type="button" onClick={openHolds}>HOLD LIST</button>
                 )}
-                <button className="pos-btn pos-btn-outline" type="button" onClick={() => setKeysOpen(true)}>KEYS</button>
                 <button className="pos-btn pos-btn-outline" type="button" onClick={openDupe}>DUP</button>
-                <button className="pos-btn pos-btn-outline" type="button" onClick={openExchange}>EXCHANGE</button>
                 <button className="pos-btn pos-btn-outline" type="button" onClick={newBill}>REFRESH</button>
               </div>
               {(showSavedBill || editBillNo || showHoldBadge) && (
@@ -1365,6 +1433,60 @@ const BillingPage: React.FC = () => {
               </button>
             </div>
           </aside>
+          {menuPick && (
+            <div className="pos-modal-back" onClick={() => setMenuPick(null)}>
+              <div className="pos-modal cafe-qty-modal" onClick={(e) => e.stopPropagation()}>
+                <div className="pos-save-head">
+                  <h4>{menuPick.name}</h4>
+                  <button className="pos-btn pos-btn-outline" type="button" onClick={() => setMenuPick(null)}>Close</button>
+                </div>
+                <div className="pos-save-body">
+                  <p className="cafe-qty-price">
+                    {rupee(menuPick.mrp)}
+                    {menuUnitLabel ? ` / ${menuUnitLabel}` : ''}
+                  </p>
+                  <div className="pos-fg">
+                    <span className="pos-lbl">Qty</span>
+                    <div className="cafe-qty-field">
+                      <input
+                        ref={menuQtyRef}
+                        className="pos-inp"
+                        inputMode="decimal"
+                        value={menuQty}
+                        onChange={(e) => setMenuQty(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            confirmMenuQty();
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            setMenuPick(null);
+                          }
+                        }}
+                      />
+                      {menuKg ? (
+                        <select
+                          className="cafe-qty-unit cafe-qty-unit-sel"
+                          value={menuUnit}
+                          onChange={(e) => setMenuUnit(e.target.value)}
+                          aria-label="Unit"
+                        >
+                          <option value="kg">KG</option>
+                          <option value="gram">Gram</option>
+                        </select>
+                      ) : menuUnitLabel ? (
+                        <span className="cafe-qty-unit">{menuUnitLabel}</span>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="pos-acts">
+                    <button className="pos-btn" type="button" onClick={confirmMenuQty}>Add</button>
+                    <button className="pos-btn pos-btn-outline" type="button" onClick={() => setMenuPick(null)}>Cancel</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <>
@@ -1443,7 +1565,7 @@ const BillingPage: React.FC = () => {
               <thead>
                 <tr>
                   <th>#</th><th>Code</th><th>Item Name</th><th>Qty</th><th>Price</th>
-                  <th>Discount</th><th>Commission</th><th>Total</th><th>Action</th>
+                  <th>Discount</th><th>Total</th><th>Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -1486,8 +1608,7 @@ const BillingPage: React.FC = () => {
                         />
                       </div>
                     </td>
-                    <td>₹{money(isCommission ? line.commission : 0)}</td>
-                    <td>₹{money(isCommission ? line.total : line.qty * line.price - line.discount)}</td>
+                    <td>₹{money(line.qty * line.price - line.discount)}</td>
                     <td onClick={(e) => e.stopPropagation()}>
                       <button className="pos-btn pos-btn-outline" type="button" onClick={() => removeLine(line.key)}>Delete</button>
                     </td>
@@ -1504,11 +1625,7 @@ const BillingPage: React.FC = () => {
                 <strong>₹{money(payable)}</strong>
               </div>
               <div className="pos-acts">
-                <button className="pos-btn pos-btn-outline" type="button" onClick={() => setKeysOpen(true)}>
-                  <i className="fas fa-keyboard" /> KEYS
-                </button>
                 <button className="pos-btn pos-btn-outline" type="button" onClick={openDupe}>DUP</button>
-                <button className="pos-btn pos-btn-outline" type="button" onClick={openExchange}>EXCHANGE</button>
                 <button className="pos-btn pos-btn-outline" type="button" title="Alt+R" onClick={newBill}>REFRESH</button>
                 <button className={`pos-btn ${showSavedBill ? 'pos-btn-saved' : 'pos-btn-navy'}`} type="button" title="Alt+S" onClick={openSave}>
                   {showSavedBill ? 'BILL SAVED' : editBillId ? 'UPDATE' : 'SAVE'}
@@ -1520,30 +1637,6 @@ const BillingPage: React.FC = () => {
             </div>
           </div>
         </>
-      )}
-
-      {keysOpen && (
-        <div className="pos-modal-back" onClick={() => setKeysOpen(false)}>
-          <div className="pos-modal pos-keys-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="pos-modal-head">
-              <h4>Shortcut keys</h4>
-              <button className="pos-btn pos-btn-outline" type="button" onClick={() => setKeysOpen(false)}>Close</button>
-            </div>
-            <table className="pos-table pos-table-fit">
-              <tbody>
-                <tr><td>Hold bill</td><td><kbd className="pos-kbd">Alt</kbd> + <kbd className="pos-kbd">O</kbd></td></tr>
-                <tr><td>Refresh / new bill</td><td><kbd className="pos-kbd">Alt</kbd> + <kbd className="pos-kbd">R</kbd></td></tr>
-                <tr><td>Open save modal</td><td><kbd className="pos-kbd">Alt</kbd> + <kbd className="pos-kbd">S</kbd></td></tr>
-                <tr><td>Save bill</td><td><kbd className="pos-kbd">Alt</kbd> + <kbd className="pos-kbd">B</kbd></td></tr>
-                <tr><td>Print</td><td><kbd className="pos-kbd">Alt</kbd> + <kbd className="pos-kbd">P</kbd></td></tr>
-                <tr><td>Close save modal</td><td><kbd className="pos-kbd">Alt</kbd> + <kbd className="pos-kbd">C</kbd></td></tr>
-              </tbody>
-            </table>
-            <div style={{ marginTop: 10, fontSize: 12, color: 'var(--color-text-muted)' }}>
-              After a bill is saved, Close / Alt+C refreshes the page for the next bill.
-            </div>
-          </div>
-        </div>
       )}
 
       {saveOpen && (
@@ -1603,16 +1696,6 @@ const BillingPage: React.FC = () => {
                   />
                   {customerSuggest('phone')}
                 </div>
-                <div className="pos-save-toggles">
-                  <label className={`pos-tog pos-tog-compact ${isTaxBill ? 'pos-tog-on' : ''}`}>
-                    <input ref={taxBillRef} type="checkbox" checked={isTaxBill} onChange={(e) => { markSaleDraft(); setIsTaxBill(e.target.checked); }} />
-                    Tax bill
-                  </label>
-                  <label className={`pos-tog pos-tog-compact ${isCommission ? 'pos-tog-on' : ''}`}>
-                    <input type="checkbox" checked={isCommission} onChange={(e) => { markSaleDraft(); setIsCommission(e.target.checked); }} />
-                    Commission
-                  </label>
-                </div>
               </div>
 
               {exchangePoint > 0 && (
@@ -1643,20 +1726,18 @@ const BillingPage: React.FC = () => {
                   <span>Price</span>
                   <strong>{money(totals.priceTotal)}</strong>
                 </div>
-                <div className="pos-save-chip">
-                  <span>Disc</span>
-                  <strong>{money(totals.discountTotal)}</strong>
-                </div>
-                <div className="pos-save-chip">
-                  <span>Comm</span>
-                  <strong>{money(totals.commissionTotal)}</strong>
-                </div>
+                {totals.discountTotal > 0.001 && (
+                  <div className="pos-save-chip">
+                    <span>Disc</span>
+                    <strong>{money(totals.discountTotal)}</strong>
+                  </div>
+                )}
                 <div className="pos-save-chip">
                   <span>Grand</span>
                   <strong>{money(totals.grandTotal)}</strong>
                 </div>
                 <div className="pos-save-chip pos-save-chip-edit">
-                  <span>Extra</span>
+                  <span>Bill Disc</span>
                   <input
                     className="pos-inp pos-save-extra-inp"
                     value={extraDisc}
@@ -1677,8 +1758,8 @@ const BillingPage: React.FC = () => {
               </div>
 
               <p className="pos-save-section-label">Payment</p>
-              <div className="pos-save-row pos-save-pay-row">
-                <div className="pos-fg">
+              <div className={`pos-save-row pos-save-pay-row${mode === '1' ? ' cash-mode' : ''}`}>
+                <div className="pos-fg pos-pay-mode">
                   <span className="pos-lbl pos-lbl-em">Mode</span>
                   <select className="pos-sel pos-sel-em" value={mode} onChange={(e) => { autoPay.current = true; setMode(e.target.value); }}>
                     <option value="1">Cash</option>
@@ -1686,17 +1767,19 @@ const BillingPage: React.FC = () => {
                     <option value="3">Mixed</option>
                   </select>
                 </div>
-                <div className="pos-fg">
-                  <span className="pos-lbl pos-lbl-em">Bank type</span>
-                  <select className="pos-sel pos-sel-em" value={payType} disabled={mode === '1'} onChange={(e) => setPayType(e.target.value)}>
-                    <option value="1">UPI</option>
-                    <option value="2">Debit</option>
-                    <option value="3">Credit</option>
-                    <option value="4">NEFT</option>
-                    <option value="5">Wallet</option>
-                  </select>
-                </div>
-                <div className="pos-fg">
+                {mode !== '1' && (
+                  <div className="pos-fg pos-pay-type">
+                    <span className="pos-lbl pos-lbl-em">Type</span>
+                    <select className="pos-sel pos-sel-em" value={payType} onChange={(e) => setPayType(e.target.value)}>
+                      <option value="1">UPI</option>
+                      <option value="2">Debit</option>
+                      <option value="3">Credit</option>
+                      <option value="4">NEFT</option>
+                      <option value="5">Wallet</option>
+                    </select>
+                  </div>
+                )}
+                <div className="pos-fg pos-pay-cash">
                   <span className="pos-lbl pos-lbl-em">Cash</span>
                   <input
                     className={`pos-inp pos-inp-pay ${mode === '2' ? 'pos-inp-muted' : ''}`}
@@ -1705,7 +1788,7 @@ const BillingPage: React.FC = () => {
                     onChange={(e) => { autoPay.current = false; setCashPaid(e.target.value); }}
                   />
                 </div>
-                <div className="pos-fg">
+                <div className="pos-fg pos-pay-bank">
                   <span className="pos-lbl pos-lbl-em">Bank</span>
                   <input
                     className={`pos-inp pos-inp-pay ${mode === '1' ? 'pos-inp-muted' : ''}`}
@@ -1748,7 +1831,6 @@ const BillingPage: React.FC = () => {
                     {holding ? (isEditingHold ? 'Updating…' : 'Holding…') : (isEditingHold ? 'Update hold' : 'Hold')}
                   </button>
                 )}
-                <button className="pos-btn pos-btn-outline" type="button" onClick={openExchange}>Exchange</button>
                 <button className="pos-btn pos-btn-outline" type="button" title="Alt+P" onClick={() => printBill(savedNo || editBillNo || dupeNo)}>Print</button>
                 <button
                   className={`pos-btn pos-save-primary ${showSavedBill ? 'pos-btn-saved' : ''}`}

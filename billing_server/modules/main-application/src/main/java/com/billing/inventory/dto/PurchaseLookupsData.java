@@ -10,4 +10,5 @@ public class PurchaseLookupsData {
     private List<SupplierData> suppliers;
     private List<NamedItemData> paymentTypes;
     private List<NamedItemData> banks;
+    private String nextInvoiceNo;
 }
