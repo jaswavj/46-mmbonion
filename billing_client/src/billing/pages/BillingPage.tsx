@@ -54,6 +54,7 @@ type Customer = {
   phone: string;
   isEligibleForCommission: number;
   exchangePoint: number;
+  balance?: number;
 };
 
 const api = new BillingApiService();
@@ -88,6 +89,7 @@ const BillingPage: React.FC = () => {
   const [phoneOrderOpen, setPhoneOrderOpen] = useState(false);
   const [menuPick, setMenuPick] = useState<Product | null>(null);
   const [menuQty, setMenuQty] = useState('1');
+  const [menuPrice, setMenuPrice] = useState('');
   const [menuUnit, setMenuUnit] = useState('');
   const menuQtyRef = useRef<HTMLInputElement>(null);
 
@@ -99,6 +101,8 @@ const BillingPage: React.FC = () => {
   const [custIndex, setCustIndex] = useState(0);
   const [exchangePoint, setExchangePoint] = useState(0);
   const [exchangeUsed, setExchangeUsed] = useState(0);
+  const [oldBalance, setOldBalance] = useState(0);
+  const [collectOld, setCollectOld] = useState(false);
   const [bypassCap, setBypassCap] = useState(false);
   const [isTaxBill] = useState(true);
   const [isCommission] = useState(false);
@@ -263,8 +267,11 @@ const BillingPage: React.FC = () => {
   const cashAmt = parseFloat(cashPaid) || 0;
   const bankAmt = parseFloat(bankPaid) || 0;
   const paidAmt = cashAmt + bankAmt;
-  const dueAmt = Math.max(0, payable - paidAmt);
-  const paidOver = paidAmt - payable > 0.001;
+  const collectCap = payable + (collectOld && !editBillId ? oldBalance : 0);
+  const dueAmt = Math.max(0, collectCap - paidAmt);
+  const billDueAmt = Math.max(0, payable - Math.min(paidAmt, payable));
+  const oldCollectAmt = collectOld && !editBillId ? Math.min(oldBalance, Math.max(0, paidAmt - payable)) : 0;
+  const paidOver = paidAmt - collectCap > 0.001;
   const needsCustomerForDue =
     dueAmt > 0.001 && (!customerName.trim() || customerName.trim() === '-');
 
@@ -287,16 +294,17 @@ const BillingPage: React.FC = () => {
 
   useEffect(() => {
     if (!autoPay.current) return;
+    const collect = payable + (collectOld && !editBillId ? oldBalance : 0);
     if (mode === '1') {
-      setCashPaid(money(payable));
+      setCashPaid(money(collect));
       setBankPaid('0');
       setBalance('0');
     } else if (mode === '2') {
       setCashPaid('0');
-      setBankPaid(money(payable));
+      setBankPaid(money(collect));
       setBalance('0');
     }
-  }, [payable, mode, payEpoch]);
+  }, [payable, mode, payEpoch, collectOld, oldBalance, editBillId]);
 
   useEffect(() => {
     setBalance(money(Math.max(0, payable - (parseFloat(cashPaid) || 0) - (parseFloat(bankPaid) || 0))));
@@ -350,6 +358,8 @@ const BillingPage: React.FC = () => {
     setCustomerPhone(c.phone === '-' ? '' : c.phone);
     setExchangePoint(c.exchangePoint || 0);
     setExchangeUsed(0);
+    setOldBalance(Number(c.balance) > 0 ? Number(c.balance) : 0);
+    setCollectOld(false);
     clearCustSuggest();
   };
 
@@ -390,7 +400,7 @@ const BillingPage: React.FC = () => {
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => pickCustomer(c)}
           >
-            {c.name} {c.phone && c.phone !== '-' ? `· ${c.phone}` : ''}
+            {c.name}{c.phone && c.phone !== '-' ? ` · ${c.phone}` : ''}{Number(c.balance) > 0.001 ? ` · Due ${rupee(Number(c.balance))}` : ''}
           </button>
         ))}
       </div>
@@ -606,6 +616,7 @@ const BillingPage: React.FC = () => {
     const kg = unit === 'kg' || unit === 'kgs';
     setMenuPick(p);
     setMenuQty(existing && existing.displayQty > 0 ? String(existing.displayQty) : '1');
+    setMenuPrice(String(existing?.price ?? p.mrp ?? 0));
     setMenuUnit(kg ? (existing?.displayUnit?.toLowerCase() === 'gram' ? 'gram' : 'kg') : '');
   };
 
@@ -616,9 +627,9 @@ const BillingPage: React.FC = () => {
       toast.error('Enter quantity');
       return;
     }
-    const unitPrice = Number(menuPick.mrp ?? 0);
-    if (!Number.isFinite(unitPrice)) {
-      toast.error('Enter quantity and price');
+    const unitPrice = parseFloat(menuPrice);
+    if (!Number.isFinite(unitPrice) || unitPrice < 0) {
+      toast.error('Enter MRP');
       return;
     }
     const unitName = (menuPick.unitName || '').toLowerCase();
@@ -644,13 +655,13 @@ const BillingPage: React.FC = () => {
       if (current) {
         return prev.map((line) => {
           if (line.key !== current.key) return line;
-          const subtotal = actualQty * line.price;
+          const subtotal = actualQty * unitPrice;
           let discInput = line.discInput;
           if (line.discType === 2) discInput = Math.min(100, discInput);
           else discInput = Math.min(subtotal, discInput);
           const discount = line.discType === 2 ? (subtotal * discInput) / 100 : discInput;
           const commission = isCommission ? line.commissionPer * actualQty : 0;
-          const built = buildLine(product, qtyInput, line.price, unitChoice, line.key);
+          const built = buildLine(product, qtyInput, unitPrice, unitChoice, line.key);
           return { ...built, discType: line.discType, discInput, discount, commission, total: subtotal - discount - commission };
         });
       }
@@ -660,6 +671,7 @@ const BillingPage: React.FC = () => {
     if (editingHoldIdRef.current <= 0) clearHoldTracking();
     setMenuPick(null);
     setMenuQty('1');
+    setMenuPrice('');
     setMenuUnit('');
   };
 
@@ -799,6 +811,8 @@ const BillingPage: React.FC = () => {
     setCustomerPhone('');
     setCustomerId(0);
     clearCustSuggest();
+    setOldBalance(0);
+    setCollectOld(false);
     setExchangePoint(0);
     setExchangeUsed(0);
     setBypassCap(false);
@@ -842,8 +856,11 @@ const BillingPage: React.FC = () => {
       toast.error('Paid amount cannot be negative.');
       return;
     }
-    if (paid > payable + 0.001) {
-      toast.error('Paid amount cannot be more than payable amount.');
+    const cap = payable + (collectOld && !editBillId ? oldBalance : 0);
+    if (paid > cap + 0.001) {
+      toast.error(collectOld && oldBalance > 0
+        ? 'Paid amount cannot be more than current bill plus old balance.'
+        : 'Paid amount cannot be more than payable amount.');
       return;
     }
     if ((customerName === '' || customerName === '-') && due > 0.001) {
@@ -859,9 +876,10 @@ const BillingPage: React.FC = () => {
         bankPaid: bank,
         mode: Number(mode),
         type: Number(payType),
-        balance: due,
+        balance: Math.max(0, payable - paid),
         quotationId: editBillId ? 0 : quotationId,
         exchangePointUsed: editBillId ? 0 : exchangeUsed,
+        collectOldBalance: !editBillId && collectOld && oldBalance > 0.001,
       };
       const res: any = editBillId
         ? await api.updateBill(editBillId, payload)
@@ -1407,7 +1425,22 @@ const BillingPage: React.FC = () => {
               )}
               {lines.map((line) => (
                 <div key={line.key} className="cafe-line">
-                  <div className="cafe-line-info">
+                  <div
+                    className="cafe-line-info"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      const p = menuProducts.find((x) => x.id === line.productId);
+                      if (p) openMenuQty(p);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        const p = menuProducts.find((x) => x.id === line.productId);
+                        if (p) openMenuQty(p);
+                      }
+                    }}
+                  >
                     <div className="cafe-line-name">{line.name}</div>
                     <div className="cafe-line-each">{rupee(line.price)} each</div>
                   </div>
@@ -1459,10 +1492,26 @@ const BillingPage: React.FC = () => {
                   <button className="pos-btn pos-btn-outline" type="button" onClick={() => setMenuPick(null)}>Close</button>
                 </div>
                 <div className="pos-save-body">
-                  <p className="cafe-qty-price">
-                    {rupee(menuPick.mrp)}
-                    {menuUnitLabel ? ` / ${menuUnitLabel}` : ''}
-                  </p>
+                  <div className="pos-fg">
+                    <span className="pos-lbl">MRP{menuUnitLabel ? ` / ${menuUnitLabel}` : ''}</span>
+                    <div className="cafe-qty-field">
+                      <input
+                        className="pos-inp cafe-qty-mrp"
+                        inputMode="decimal"
+                        value={menuPrice}
+                        onChange={(e) => setMenuPrice(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            confirmMenuQty();
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            setMenuPick(null);
+                          }
+                        }}
+                      />
+                    </div>
+                  </div>
                   <div className="pos-fg">
                     <span className="pos-lbl">Qty</span>
                     <div className="cafe-qty-field">
@@ -1562,7 +1611,7 @@ const BillingPage: React.FC = () => {
                 <input ref={qtyRef} className="pos-inp" value={qty} onChange={(e) => setQty(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addProduct()} />
               </div>
               <div className="pos-fg" style={{ flex: 0.9, minWidth: 88 }}>
-                <span className="pos-lbl">Price</span>
+                <span className="pos-lbl">MRP</span>
                 <input
                   className={`pos-inp${!priceEditable ? ' pos-inp-muted' : ''}`}
                   value={price}
@@ -1582,7 +1631,7 @@ const BillingPage: React.FC = () => {
             <table className="pos-table pos-table-lines">
               <thead>
                 <tr>
-                  <th>#</th><th>Code</th><th>Item Name</th><th>Qty</th><th>Price</th>
+                  <th>#</th><th>Code</th><th>Item Name</th><th>Qty</th><th>MRP</th>
                   <th>Discount</th><th>Total</th><th>Action</th>
                 </tr>
               </thead>
@@ -1687,6 +1736,8 @@ const BillingPage: React.FC = () => {
                       markSaleDraft();
                       setCustomerName(e.target.value);
                       setCustomerId(0);
+                      setOldBalance(0);
+                      setCollectOld(false);
                       searchCustomers(e.target.value, undefined, 'name');
                     }}
                     onKeyDown={onCustomerKey('name')}
@@ -1708,6 +1759,8 @@ const BillingPage: React.FC = () => {
                       markSaleDraft();
                       setCustomerPhone(e.target.value);
                       setCustomerId(0);
+                      setOldBalance(0);
+                      setCollectOld(false);
                       searchCustomers(undefined, e.target.value, 'phone');
                     }}
                     onKeyDown={onCustomerKey('phone')}
@@ -1715,6 +1768,35 @@ const BillingPage: React.FC = () => {
                   {customerSuggest('phone')}
                 </div>
               </div>
+
+              {customerId > 0 && (
+                <div className={`pos-save-inline ${oldBalance > 0.001 ? 'pos-save-inline-warn' : 'pos-save-inline-info'}`}>
+                  <span>
+                    Old balance {rupee(oldBalance)}
+                    {collectOld && oldBalance > 0.001 ? ` · collecting ${rupee(oldCollectAmt)} with this bill` : ''}
+                    {collectOld ? ` · to collect ${rupee(collectCap)}` : ` · current bill ${rupee(payable)}`}
+                  </span>
+                  {oldBalance > 0.001 && !editBillId ? (
+                    collectOld ? (
+                      <button
+                        className="pos-btn pos-btn-sm pos-btn-outline"
+                        type="button"
+                        onClick={() => { autoPay.current = true; setCollectOld(false); setPayEpoch((n) => n + 1); }}
+                      >
+                        Clear
+                      </button>
+                    ) : (
+                      <button
+                        className="pos-btn pos-btn-sm"
+                        type="button"
+                        onClick={() => { autoPay.current = true; setCollectOld(true); setPayEpoch((n) => n + 1); }}
+                      >
+                        Collect
+                      </button>
+                    )
+                  ) : null}
+                </div>
+              )}
 
               {exchangePoint > 0 && (
                 <div className="pos-save-inline pos-save-inline-info">
@@ -1816,7 +1898,7 @@ const BillingPage: React.FC = () => {
                   />
                 </div>
                 <div className={`pos-save-due-chip ${dueAmt > 0.001 ? 'has-due' : paidOver ? 'over-paid' : 'settled'}`}>
-                  <span>Due</span>
+                  <span>{collectOld ? 'Balance' : 'Due'}</span>
                   <strong>{money(dueAmt)}</strong>
                 </div>
               </div>
@@ -1827,8 +1909,11 @@ const BillingPage: React.FC = () => {
               {needsCustomerForDue && !paidOver && (
                 <p className="pos-save-inline pos-save-inline-warn">Enter customer name for due {money(dueAmt)}.</p>
               )}
-              {dueAmt > 0.001 && !paidOver && !needsCustomerForDue && (
-                <p className="pos-save-inline pos-save-inline-warn">Due {money(dueAmt)} → {customerName.trim() || 'customer'}.</p>
+              {billDueAmt > 0.001 && !paidOver && !needsCustomerForDue && (
+                <p className="pos-save-inline pos-save-inline-warn">Bill due {money(billDueAmt)} → {customerName.trim() || 'customer'}.</p>
+              )}
+              {collectOld && oldCollectAmt > 0.001 && !paidOver && (
+                <p className="pos-save-inline pos-save-inline-info">Old due collect {money(oldCollectAmt)} from {customerName.trim() || 'customer'}.</p>
               )}
             </div>
 

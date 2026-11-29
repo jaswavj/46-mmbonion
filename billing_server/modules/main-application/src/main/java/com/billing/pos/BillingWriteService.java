@@ -37,11 +37,19 @@ public class BillingWriteService {
         Long customerId = resolveCustomer(request);
         int isTaxBill = request.getIsTaxBill() == null ? 1 : request.getIsTaxBill();
         String billNo = nextBillNumber(isTaxBill);
-        double cashPaid = nz(request.getCashPaid());
-        double bankPaid = nz(request.getBankPaid());
-        double totalPaid = cashPaid + bankPaid;
+        double cashIn = nz(request.getCashPaid());
+        double bankIn = nz(request.getBankPaid());
         double payableAmt = nz(request.getPayableAmount());
-        double balance = dueAmount(totalPaid, payableAmt, customerId);
+        boolean collectOld = Boolean.TRUE.equals(request.getCollectOldBalance());
+        double oldDue = collectOld && customerId != null && customerId > 0 ? customerAccountBalance(customerId) : 0d;
+        splitPaid(cashIn, bankIn, payableAmt, oldDue);
+        double billCash = Math.min(cashIn, payableAmt);
+        double remainBill = payableAmt - billCash;
+        double billBank = Math.min(bankIn, remainBill);
+        double billPaid = billCash + billBank;
+        double collCash = cashIn - billCash;
+        double collBank = bankIn - billBank;
+        double balance = dueAmount(billPaid, payableAmt, customerId);
         int mode = request.getMode() == null ? 1 : request.getMode();
         int type = request.getType() == null ? 0 : request.getType();
         int priceCategory = request.getPriceCategory() == null ? 3 : request.getPriceCategory();
@@ -61,7 +69,7 @@ public class BillingWriteService {
             ps.setDouble(3, nz(request.getFinalDiscount()));
             ps.setDouble(4, nz(request.getExchangePointUsed()));
             ps.setDouble(5, nz(request.getPayableAmount()));
-            ps.setDouble(6, totalPaid);
+            ps.setDouble(6, billPaid);
             ps.setLong(7, uid);
             ps.setString(8, customerName);
             ps.setDouble(9, nz(request.getDiscountTotal()));
@@ -99,7 +107,7 @@ public class BillingWriteService {
 
         jdbcTemplate.update(
                 "INSERT INTO prod_bill_payment (bill_id, cash, bank, paymentType) VALUES (?, ?, ?, ?)",
-                billId, cashPaid, bankPaid, type
+                billId, billCash, billBank, type
         );
 
         jdbcTemplate.update(
@@ -107,11 +115,14 @@ public class BillingWriteService {
                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())",
                 1, billId,
                 customerId != null && customerId > 0 ? customerId : null,
-                null, mode, nz(request.getPayableAmount()), cashPaid, bankPaid, type, uid
+                null, mode, nz(request.getPayableAmount()), billCash, billBank, type, uid
         );
 
         if (balance > 0 && customerId != null && customerId > 0) {
             addDueToCustomerAccount(customerId, balance);
+        }
+        if (collectOld && customerId != null && customerId > 0 && (collCash + collBank) > 0.001) {
+            collectOldDue(customerId, collCash, collBank, mode, type, uid);
         }
 
         boolean canBillWithoutStock = Boolean.TRUE.equals(readService.options(uid).getCanBillWithoutStock());
@@ -227,18 +238,83 @@ public class BillingWriteService {
         jdbcTemplate.update("UPDATE prod_quotation SET is_cancelled = 1 WHERE id = ?", quotId);
     }
 
+    private void splitPaid(double cashIn, double bankIn, double payableAmt, double oldDue) {
+        if (cashIn < -0.001 || bankIn < -0.001) {
+            throw new RuntimeException("Paid amount cannot be negative.");
+        }
+        double totalPaid = cashIn + bankIn;
+        if (totalPaid > payableAmt + oldDue + 0.001) {
+            throw new RuntimeException(oldDue > 0.001
+                    ? "Paid amount cannot be more than current bill plus old balance."
+                    : "Paid amount cannot be more than payable amount.");
+        }
+    }
+
     private double dueAmount(double totalPaid, double payableAmt, Long customerId) {
         if (totalPaid < -0.001) {
             throw new RuntimeException("Paid amount cannot be negative.");
-        }
-        if (totalPaid > payableAmt + 0.001) {
-            throw new RuntimeException("Paid amount cannot be more than payable amount.");
         }
         double due = Math.max(0, payableAmt - totalPaid);
         if (due > 0.001 && (customerId == null || customerId <= 0)) {
             throw new RuntimeException("Enter customer name for due / balance payment.");
         }
         return due;
+    }
+
+    private double customerAccountBalance(Long customerId) {
+        Double bal = jdbcTemplate.query(
+                "SELECT IFNULL(balance, 0) FROM customer_account WHERE customer_id = ?",
+                rs -> rs.next() ? rs.getDouble(1) : 0d,
+                customerId
+        );
+        return bal == null ? 0d : Math.max(0d, bal);
+    }
+
+    private void collectOldDue(Long customerId, double cash, double bank, int mode, int type, Long uid) {
+        double amount = cash + bank;
+        if (customerId == null || customerId <= 0 || amount <= 0.001) {
+            return;
+        }
+        List<Double> rows = jdbcTemplate.query(
+                "SELECT balance FROM customer_account WHERE customer_id = ? FOR UPDATE",
+                (rs, i) -> rs.getDouble(1),
+                customerId
+        );
+        double current = rows.isEmpty() ? 0d : Math.max(0d, rows.get(0));
+        double take = Math.min(amount, current);
+        if (take <= 0.001) {
+            return;
+        }
+        double scale = take / amount;
+        double takeCash = Math.round(cash * scale * 100d) / 100d;
+        double takeBank = Math.round((take - takeCash) * 100d) / 100d;
+        double newBalance = Math.max(0d, current - take);
+        KeyHolder keys = new GeneratedKeyHolder();
+        jdbcTemplate.update(con -> {
+            PreparedStatement ps = con.prepareStatement(
+                    "INSERT INTO prod_bill_due (customer_id, amount, cash_paid, bank_paid, balance, pay_mode, pay_type, txn_type, notes, uid, date, time) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, 'COLLECTION', ?, ?, CURRENT_DATE(), CURRENT_TIME())",
+                    Statement.RETURN_GENERATED_KEYS
+            );
+            ps.setLong(1, customerId);
+            ps.setDouble(2, take);
+            ps.setDouble(3, takeCash);
+            ps.setDouble(4, takeBank);
+            ps.setDouble(5, newBalance);
+            ps.setInt(6, mode);
+            ps.setInt(7, type);
+            ps.setString(8, "Collected with bill");
+            ps.setLong(9, uid);
+            return ps;
+        }, keys);
+        Number dueKey = keys.getKey();
+        long dueId = dueKey == null ? 0L : dueKey.longValue();
+        jdbcTemplate.update(
+                "INSERT INTO prod_ledger (bill_type, bill_id, customer_id, supplier_id, payment_mode, bill_amount, cash_paid, bank_paid, payment_type, uid, date_time) "
+                        + "VALUES (2, ?, ?, NULL, ?, ?, ?, ?, ?, ?, NOW())",
+                dueId, customerId, mode, take, takeCash, takeBank, type, uid
+        );
+        jdbcTemplate.update("UPDATE customer_account SET balance = ? WHERE customer_id = ?", newBalance, customerId);
     }
 
     private Long resolveCustomer(SaveBillRequest request) {
@@ -357,6 +433,7 @@ public class BillingWriteService {
         double bankPaid = nz(request.getBankPaid());
         double totalPaid = cashPaid + bankPaid;
         double payableAmt = nz(request.getPayableAmount());
+        splitPaid(cashPaid, bankPaid, payableAmt, 0d);
         double balance = dueAmount(totalPaid, payableAmt, customerId);
         int mode = request.getMode() == null ? 1 : request.getMode();
         int type = request.getType() == null ? 0 : request.getType();

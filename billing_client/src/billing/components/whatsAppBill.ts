@@ -375,3 +375,173 @@ export async function openBillWhatsApp(card: Card, opts?: { downloadCard?: boole
 
   window.open(`https://wa.me/${phone}?text=${encodeURIComponent(text)}`, '_blank');
 }
+
+export type CollectionCard = {
+  kind: 'COLLECTION' | 'ADVANCE';
+  customerName: string;
+  customerPhone?: string;
+  amount: number;
+  cashPaid?: number;
+  bankPaid?: number;
+  oldBalance?: number;
+  newBalance?: number;
+  oldAdvance?: number;
+  newAdvance?: number;
+  date?: string;
+  time?: string;
+};
+
+const nowStamp = () => {
+  const d = new Date();
+  const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+  return { date, time };
+};
+
+export async function downloadCollectionCard(card: CollectionCard, company?: Company) {
+  const shopInfo = company || await loadCompany();
+  const shop = String(shopInfo.shopName || 'Shop').trim();
+  const address = String(shopInfo.address || '').trim();
+  const gstin = String(shopInfo.gstin || '').trim();
+  const stamp = nowStamp();
+  const when = `${card.date || stamp.date} ${card.time || stamp.time}`.trim();
+  const collect = card.kind === 'COLLECTION';
+  const title = collect ? 'PAYMENT RECEIPT' : 'ADVANCE RECEIPT';
+  const customer = String(card.customerName || 'Customer').trim();
+  const phone = String(card.customerPhone || '').trim();
+  const amount = Number(card.amount || 0);
+  const cash = Number(card.cashPaid || 0);
+  const bank = Number(card.bankPaid || 0);
+
+  const W = 720;
+  const pad = 36;
+  const inner = W - pad * 2;
+  const dpr = 2;
+  const measure = document.createElement('canvas').getContext('2d');
+  if (!measure) throw new Error('Canvas is not available');
+  measure.font = '700 28px Segoe UI, Arial, sans-serif';
+  const shopLines = wrapText(measure, shop, inner - 8);
+  measure.font = '400 16px Segoe UI, Arial, sans-serif';
+  const addrLines = address.split(/\r?\n/).flatMap((line) => wrapText(measure, line, inner - 8));
+  const headerH = 28 + shopLines.length * 34 + addrLines.length * 22 + (gstin ? 22 : 0) + 28;
+  const H = pad + headerH + 400 + pad;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas is not available');
+  ctx.scale(dpr, dpr);
+
+  ctx.fillStyle = '#ece5dd';
+  ctx.fillRect(0, 0, W, H);
+  fillRound(ctx, 18, 18, W - 36, H - 36, 22, '#ffffff');
+  fillRound(ctx, 18, 18, W - 36, headerH, 22, '#075E54');
+  ctx.fillStyle = '#075E54';
+  ctx.fillRect(18, 18 + headerH - 22, W - 36, 22);
+
+  let y = 42;
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '700 28px Segoe UI, Arial, sans-serif';
+  shopLines.forEach((line) => { ctx.fillText(line, pad, y); y += 34; });
+  ctx.font = '400 16px Segoe UI, Arial, sans-serif';
+  ctx.fillStyle = 'rgba(255,255,255,0.88)';
+  addrLines.forEach((line) => { ctx.fillText(line, pad, y); y += 22; });
+  if (gstin) ctx.fillText(`GSTIN: ${gstin}`, pad, y);
+
+  y = 18 + headerH + 32;
+  ctx.fillStyle = '#128C7E';
+  ctx.font = '700 12px Segoe UI, Arial, sans-serif';
+  ctx.fillText(title, pad, y);
+  y += 28;
+  ctx.fillStyle = '#111B21';
+  ctx.font = '800 24px Segoe UI, Arial, sans-serif';
+  ctx.fillText(customer, pad, y);
+  ctx.textAlign = 'right';
+  ctx.font = '600 15px Segoe UI, Arial, sans-serif';
+  ctx.fillStyle = '#667781';
+  ctx.fillText(when, W - pad, y);
+  ctx.textAlign = 'left';
+  y += 24;
+  ctx.fillStyle = '#667781';
+  ctx.font = '500 15px Segoe UI, Arial, sans-serif';
+  ctx.fillText(phone && phone !== '-' ? `Phone: ${phone}` : '', pad, y);
+
+  y += 36;
+  const line = (label: string, value: string, bold = false, color = '#111B21') => {
+    ctx.font = bold ? '800 20px Segoe UI, Arial, sans-serif' : '600 16px Segoe UI, Arial, sans-serif';
+    ctx.fillStyle = bold ? color : '#667781';
+    ctx.textAlign = 'left';
+    ctx.fillText(label, pad, y);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = color;
+    ctx.fillText(value, W - pad, y);
+    ctx.textAlign = 'left';
+    y += bold ? 36 : 30;
+  };
+  line(collect ? 'Amount collected' : 'Advance received', `₹${money(amount)}`, true, '#075E54');
+  if (cash > 0) line('Cash', `₹${money(cash)}`);
+  if (bank > 0) line('Bank', `₹${money(bank)}`);
+  if (collect) {
+    line('Previous due', `₹${money(card.oldBalance)}`);
+    line('Remaining due', `₹${money(card.newBalance)}`, true, '#dc2626');
+  } else {
+    line('Account due', `₹${money(card.newBalance ?? card.oldBalance)}`);
+    line('Total advance', `₹${money(card.newAdvance)}`, true, '#1d4ed8');
+  }
+
+  y = H - 58;
+  ctx.fillStyle = '#128C7E';
+  ctx.font = '700 15px Segoe UI, Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Thank you.', W / 2, y);
+
+  const file = `${collect ? 'Collection' : 'Advance'}_${customer.replace(/[^\w.-]+/g, '_')}.png`;
+  await downloadPng(canvas, file);
+}
+
+export async function openCollectionWhatsApp(card: CollectionCard, opts?: { downloadCard?: boolean }) {
+  const company = await loadCompany();
+  if (opts?.downloadCard) {
+    try {
+      await downloadCollectionCard(card, company);
+      toast.success('Receipt downloaded — attach it in WhatsApp');
+    } catch {
+      toast.error('Could not download receipt');
+    }
+  }
+  const digits = (card.customerPhone || '').replace(/\D/g, '');
+  if (digits.length < 10) {
+    toast.error('Customer phone is missing');
+    return;
+  }
+  const phone = digits.length === 10 ? `91${digits}` : digits;
+  const shop = String(company.shopName || 'Shop').trim();
+  const customer = String(card.customerName || 'Customer').trim();
+  const stamp = nowStamp();
+  const when = `${card.date || stamp.date} ${card.time || stamp.time}`.trim();
+  const collect = card.kind === 'COLLECTION';
+  const amount = Number(card.amount || 0);
+  const cash = Number(card.cashPaid || 0);
+  const bank = Number(card.bankPaid || 0);
+  const text = [
+    `*${shop}*`,
+    `Dear ${customer},`,
+    collect ? 'Payment received. Thank you.' : 'Advance received. Thank you.',
+    block(
+      collect ? '*Payment Receipt*' : '*Advance Receipt*',
+      when && `Date: ${when}`,
+    ),
+    block(
+      `${collect ? 'Collected' : 'Advance'}: ₹${money(amount)}`,
+      cash > 0 && `Cash: ₹${money(cash)}`,
+      bank > 0 && `Bank: ₹${money(bank)}`,
+      collect && `Previous due: ₹${money(card.oldBalance)}`,
+      collect && `*Remaining due: ₹${money(card.newBalance)}*`,
+      !collect && `Account due: ₹${money(card.newBalance ?? card.oldBalance)}`,
+      !collect && `*Total advance: ₹${money(card.newAdvance)}*`,
+    ),
+    'Thank you. Visit again.',
+  ].filter(Boolean).join('\n\n');
+  window.open(`https://wa.me/${phone}?text=${encodeURIComponent(text)}`, '_blank');
+}

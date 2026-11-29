@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import { creditApi, creditData, creditError } from '../../../api/credit/credit-api-service';
 import { masterApi, masterData, masterError } from '../../../api/master/master-api-service';
+import { downloadCollectionCard, openBillWhatsApp, openCollectionWhatsApp } from '../../components/whatsAppBill';
 import '../master/Master.css';
 import './Credit.css';
 
@@ -389,6 +390,19 @@ export const CreditAccount: React.FC<{ kind: PartyKind; id: number }> = ({ kind,
   const [bankPaid, setBankPaid] = useState('');
   const [notes, setNotes] = useState('');
   const [formError, setFormError] = useState('');
+  const [waBusy, setWaBusy] = useState('');
+  const [lastReceipt, setLastReceipt] = useState<{
+    kind: 'COLLECTION' | 'ADVANCE';
+    amount: number;
+    cash: number;
+    bank: number;
+    oldBalance?: number;
+    newBalance?: number;
+    oldAdvance?: number;
+    newAdvance?: number;
+    name: string;
+    phone: string;
+  } | null>(null);
 
   const load = async () => {
     try {
@@ -517,11 +531,130 @@ export const CreditAccount: React.FC<{ kind: PartyKind; id: number }> = ({ kind,
       } else {
         toast.success(`Account balance: ${money(saved.newBalance)}`);
       }
+      const snap = account;
       await load();
+      if (isCustomer && snap && (saved.entryType === 'COLLECTION' || saved.entryType === 'ADVANCE')) {
+        const receipt = {
+          kind: saved.entryType as 'COLLECTION' | 'ADVANCE',
+          amount: amt,
+          cash,
+          bank,
+          oldBalance: snap.balance,
+          newBalance: saved.newBalance,
+          oldAdvance: snap.advance,
+          newAdvance: saved.newAdvance,
+          name: snap.name,
+          phone: snap.phone,
+        };
+        setLastReceipt(receipt);
+        await shareReceipt(receipt.kind, receipt, true);
+      }
     } catch (err) {
       setFormError(creditError(err, 'Error saving entry.'));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const shareReceipt = async (
+    kind: string,
+    snap: {
+      amount: number;
+      cash: number;
+      bank: number;
+      oldBalance?: number;
+      newBalance?: number;
+      oldAdvance?: number;
+      newAdvance?: number;
+      name: string;
+      phone: string;
+    },
+    downloadCard: boolean,
+  ) => {
+    if (kind !== 'COLLECTION' && kind !== 'ADVANCE') return;
+    const key = downloadCard ? 'wa' : 'card';
+    setWaBusy(key);
+    try {
+      const card = {
+        kind: kind as 'COLLECTION' | 'ADVANCE',
+        customerName: snap.name,
+        customerPhone: snap.phone,
+        amount: snap.amount,
+        cashPaid: snap.cash,
+        bankPaid: snap.bank,
+        oldBalance: snap.oldBalance,
+        newBalance: snap.newBalance,
+        oldAdvance: snap.oldAdvance,
+        newAdvance: snap.newAdvance,
+      };
+      if (downloadCard) {
+        await openCollectionWhatsApp(card, { downloadCard: true });
+      } else {
+        await downloadCollectionCard(card);
+        toast.success('Receipt downloaded');
+      }
+    } catch (err) {
+      toast.error(creditError(err, 'Could not share on WhatsApp'));
+    } finally {
+      setWaBusy('');
+    }
+  };
+
+  const shareTimeline = async (row: TimelineRow) => {
+    if (!account) return;
+    const type = (row.type || '').toUpperCase();
+    const key = `${type}-${row.date}-${row.time}`;
+    setWaBusy(key);
+    try {
+      if (type === 'BILL' && row.docNo) {
+        await openBillWhatsApp({
+          billDisplay: row.docNo,
+          customerName: account.name,
+          customerPhone: account.phone,
+          payable: row.amount ?? undefined,
+          paid: row.paid ?? undefined,
+          balance: row.pending ?? undefined,
+          date: row.date,
+          time: row.time,
+        }, { downloadCard: true });
+        return;
+      }
+      if (type === 'COLLECTION' || type === 'ADVANCE') {
+        const collected = Number(row.paid ?? row.amount ?? 0);
+        const remaining = Number(row.pending ?? 0);
+        await openCollectionWhatsApp({
+          kind: type,
+          customerName: account.name,
+          customerPhone: account.phone,
+          amount: collected,
+          cashPaid: collected,
+          bankPaid: 0,
+          oldBalance: type === 'COLLECTION' ? remaining + collected : remaining,
+          newBalance: remaining,
+          newAdvance: type === 'ADVANCE' ? account.advance : undefined,
+          date: row.date,
+          time: row.time,
+        }, { downloadCard: true });
+        return;
+      }
+      if (type === 'OLD_DUE') {
+        await openCollectionWhatsApp({
+          kind: 'COLLECTION',
+          customerName: account.name,
+          customerPhone: account.phone,
+          amount: Number(row.amount || 0),
+          oldBalance: Number(row.pending || 0),
+          newBalance: Number(row.pending || 0),
+          date: row.date,
+          time: row.time,
+        }, { downloadCard: true });
+        return;
+      }
+      toast.info('WhatsApp share is for bills, collections and advances.');
+    } catch (err) {
+      toast.error(creditError(err, 'Could not share on WhatsApp'));
+    } finally {
+      setWaBusy('');
     }
   };
 
@@ -584,11 +717,12 @@ export const CreditAccount: React.FC<{ kind: PartyKind; id: number }> = ({ kind,
                   <th className="num">Pending</th>
                   <th>Date / Time</th>
                   <th>{isCustomer ? 'Biller' : 'User'}</th>
+                  {isCustomer ? <th /> : null}
                 </tr>
               </thead>
               <tbody>
                 {account.timeline.length === 0 ? (
-                  <tr><td colSpan={8} className="mst-empty">No transactions found.</td></tr>
+                  <tr><td colSpan={isCustomer ? 9 : 8} className="mst-empty">No transactions found.</td></tr>
                 ) : (
                   account.timeline.map((row, i) => {
                     const type = (row.type || '').toUpperCase();
@@ -628,6 +762,19 @@ export const CreditAccount: React.FC<{ kind: PartyKind; id: number }> = ({ kind,
                           {row.time ? <><br /><span style={{ fontSize: 10, opacity: 0.6 }}>{row.time}</span></> : null}
                         </td>
                         <td data-label={isCustomer ? 'Biller' : 'User'}>{row.userName}</td>
+                        {isCustomer ? (
+                          <td data-label="Share" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              className="crd-wa"
+                              type="button"
+                              title="WhatsApp + card"
+                              disabled={waBusy === `${type}-${row.date}-${row.time}`}
+                              onClick={() => void shareTimeline(row)}
+                            >
+                              <i className="fab fa-whatsapp" />
+                            </button>
+                          </td>
+                        ) : null}
                       </tr>
                     );
                   })
@@ -733,6 +880,28 @@ export const CreditAccount: React.FC<{ kind: PartyKind; id: number }> = ({ kind,
                   {busy ? 'Saving…' : entryType === 'OLD_DUE' ? 'Save Old Due' : entryType === 'ADVANCE' ? 'Save Advance' : 'Submit Payment'}
                 </button>
               </div>
+              {isCustomer && lastReceipt && (
+                <div className="mst-actions" style={{ marginTop: 8 }}>
+                  <button
+                    className="mst-btn mst-btn-green"
+                    type="button"
+                    disabled={!!waBusy}
+                    onClick={() => void shareReceipt(lastReceipt.kind, lastReceipt, true)}
+                    style={{ flex: 1 }}
+                  >
+                    <i className="fab fa-whatsapp" /> {waBusy === 'wa' ? 'Opening…' : 'WhatsApp'}
+                  </button>
+                  <button
+                    className="mst-btn mst-btn-outline"
+                    type="button"
+                    disabled={!!waBusy}
+                    onClick={() => void shareReceipt(lastReceipt.kind, lastReceipt, false)}
+                    style={{ flex: 1 }}
+                  >
+                    <i className="fas fa-download" /> {waBusy === 'card' ? 'Saving…' : 'Card'}
+                  </button>
+                </div>
+              )}
               {formError && <div className="crd-hint" style={{ color: '#dc2626', textAlign: 'center' }}>{formError}</div>}
             </div>
           </div>

@@ -179,13 +179,13 @@ public class BillingReadService {
     public List<CustomerData> searchCustomers(String query, String phone) {
         if (phone != null && !phone.isBlank()) {
             return jdbcTemplate.query(
-                    customerSql("phone_number LIKE ?"),
+                    customerSql("a.phone_number LIKE ?"),
                     this::mapCustomer,
                     "%" + phone + "%"
             );
         }
         return jdbcTemplate.query(
-                customerSql("name LIKE ?"),
+                customerSql("a.name LIKE ?"),
                 this::mapCustomer,
                 "%" + (query == null ? "" : query) + "%"
         );
@@ -1008,14 +1008,16 @@ public class BillingReadService {
     }
 
     private String customerSql(String where) {
-        return "SELECT id, name, " +
-                "CASE WHEN phone_number = '' OR phone_number IS NULL THEN '-' ELSE phone_number END AS phone_number, " +
-                "CASE WHEN address = '' OR address IS NULL THEN '-' ELSE address END AS address, " +
-                "CASE WHEN gstin = '' OR gstin IS NULL THEN '-' ELSE gstin END AS gstin, " +
-                "COALESCE(credit_limit, 0) AS credit_limit, COALESCE(is_gst, 0) AS is_gst, " +
-                "COALESCE(is_eligible_for_commission, 0) AS is_eligible_for_commission, " +
-                "COALESCE(exchange_point, 0) AS exchange_point " +
-                "FROM customers WHERE is_active = 1 AND " + where + " ORDER BY name LIMIT 10";
+        return "SELECT a.id, a.name, " +
+                "CASE WHEN a.phone_number = '' OR a.phone_number IS NULL THEN '-' ELSE a.phone_number END AS phone_number, " +
+                "CASE WHEN a.address = '' OR a.address IS NULL THEN '-' ELSE a.address END AS address, " +
+                "CASE WHEN a.gstin = '' OR a.gstin IS NULL THEN '-' ELSE a.gstin END AS gstin, " +
+                "COALESCE(a.credit_limit, 0) AS credit_limit, COALESCE(a.is_gst, 0) AS is_gst, " +
+                "COALESCE(a.is_eligible_for_commission, 0) AS is_eligible_for_commission, " +
+                "COALESCE(a.exchange_point, 0) AS exchange_point, " +
+                "COALESCE(ca.balance, 0) AS account_balance " +
+                "FROM customers a LEFT JOIN customer_account ca ON ca.customer_id = a.id " +
+                "WHERE a.is_active = 1 AND " + where + " ORDER BY a.name LIMIT 10";
     }
 
     private CustomerData mapCustomer(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
@@ -1029,6 +1031,7 @@ public class BillingReadService {
         data.setIsGst(rs.getInt("is_gst"));
         data.setIsEligibleForCommission(rs.getInt("is_eligible_for_commission"));
         data.setExchangePoint(rs.getDouble("exchange_point"));
+        data.setBalance(rs.getDouble("account_balance"));
         return data;
     }
 }

@@ -336,6 +336,36 @@
 .crd-badge.adv { background: #dbeafe; color: #1d4ed8; }
 .crd-badge.col { background: #dcfce7; color: #15803d; }
 
+.crd-wa {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: #ecfdf3;
+  color: #16a34a;
+  cursor: pointer;
+  font-size: 16px;
+}
+
+.crd-wa:hover {
+  background: #dcfce7;
+}
+
+.crd-wa:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@media (max-width: 900px) {
+  .mst-table.mst-mobile-cards tbody td[data-label="Share"] {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-end;
+    border-bottom: 0;
+  }
+}
+
 .crd-row-due td { background: #fff1f1; }
 .crd-row-return td { background: #faf5ff; }
 .crd-row-old td { background: #fff7ed; }
