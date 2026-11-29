@@ -108,6 +108,21 @@ public class BillingController {
         return ok(readService.monthBills(year, month, page, size));
     }
 
+    @GetMapping("/bills")
+    public ResponseDO bills(@RequestParam String from,
+                            @RequestParam String to,
+                            @RequestParam(required = false) String billNo,
+                            @RequestParam(required = false) String customer,
+                            @RequestParam(required = false) String phone,
+                            @RequestParam(required = false) Long customerId,
+                            @RequestParam(defaultValue = "0") int paymentMode,
+                            @RequestParam(defaultValue = "0") int taxBill,
+                            @RequestParam(defaultValue = "0") int status,
+                            @RequestParam(defaultValue = "0") int page,
+                            @RequestParam(defaultValue = "25") int size) {
+        return ok(readService.searchBills(from, to, billNo, customer, phone, customerId, paymentMode, taxBill, status, page, size));
+    }
+
     @GetMapping("/edit/{billNo}")
     public ResponseDO editBill(@PathVariable String billNo) {
         return ok(readService.editBill(billNo));

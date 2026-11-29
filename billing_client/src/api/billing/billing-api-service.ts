@@ -26,6 +26,31 @@ export class BillingApiService {
   recentBills = () => this.http.get('/v1/billing/recent');
   monthBills = (year: number, month: number, page = 0, size = 12) =>
     this.http.get(`/v1/billing/month-bills?year=${year}&month=${month}&page=${page}&size=${size}`);
+  searchBills = (params: {
+    from: string;
+    to: string;
+    billNo?: string;
+    customer?: string;
+    phone?: string;
+    customerId?: number;
+    paymentMode?: number;
+    taxBill?: number;
+    status?: number;
+    page?: number;
+    size?: number;
+  }) => {
+    const q = new URLSearchParams({ from: params.from, to: params.to });
+    if (params.billNo) q.set('billNo', params.billNo);
+    if (params.customer) q.set('customer', params.customer);
+    if (params.phone) q.set('phone', params.phone);
+    if (params.customerId) q.set('customerId', String(params.customerId));
+    if (params.paymentMode) q.set('paymentMode', String(params.paymentMode));
+    if (params.taxBill) q.set('taxBill', String(params.taxBill));
+    if (params.status) q.set('status', String(params.status));
+    q.set('page', String(params.page || 0));
+    q.set('size', String(params.size || 25));
+    return this.http.get(`/v1/billing/bills?${q}`);
+  };
   editBill = (billNo: string) => this.http.get(`/v1/billing/edit/${encodeURIComponent(billNo)}`);
   updateBill = (billId: number, payload: any) => this.http.post(`/v1/billing/update/${billId}`, payload);
   printBill = (billNo: string) => this.http.get(`/v1/billing/print/${encodeURIComponent(billNo)}`);

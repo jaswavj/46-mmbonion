@@ -247,7 +247,7 @@ public class MasterService {
     }
 
     @Transactional
-    public void saveCustomer(CustomerSaveRequest request) {
+    public long saveCustomer(CustomerSaveRequest request) {
         String name = requiredName(request.getName(), "Customer name is required");
         if (customerNamePhoneExists(name, nz(request.getPhone()), request.getId())) {
             throw new RuntimeException("Customer with this name and phone number already exists");
@@ -262,24 +262,25 @@ public class MasterService {
                     "UPDATE customers SET name=?, phone_number=?, address=?, gstin=?, is_gst=?, is_eligible_for_commission=? WHERE id=?",
                     name, phone, address, gstin, isGst, commission, request.getId()
             );
-        } else {
-            KeyHolder keyHolder = new GeneratedKeyHolder();
-            jdbcTemplate.update(con -> {
-                PreparedStatement ps = con.prepareStatement(
-                        "INSERT INTO customers(name, date, time, address, phone_number, gstin, is_gst, is_eligible_for_commission) VALUES (?, NOW(), NOW(), ?, ?, ?, ?, ?)",
-                        Statement.RETURN_GENERATED_KEYS
-                );
-                ps.setString(1, name);
-                ps.setString(2, address);
-                ps.setString(3, phone);
-                ps.setString(4, gstin);
-                ps.setInt(5, isGst);
-                ps.setInt(6, commission);
-                return ps;
-            }, keyHolder);
-            long customerId = requireGeneratedId(keyHolder);
-            jdbcTemplate.update("INSERT INTO customer_account(customer_id, advance, balance) VALUES (?, 0.00, 0.00)", customerId);
+            return request.getId();
         }
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbcTemplate.update(con -> {
+            PreparedStatement ps = con.prepareStatement(
+                    "INSERT INTO customers(name, date, time, address, phone_number, gstin, is_gst, is_eligible_for_commission) VALUES (?, NOW(), NOW(), ?, ?, ?, ?, ?)",
+                    Statement.RETURN_GENERATED_KEYS
+            );
+            ps.setString(1, name);
+            ps.setString(2, address);
+            ps.setString(3, phone);
+            ps.setString(4, gstin);
+            ps.setInt(5, isGst);
+            ps.setInt(6, commission);
+            return ps;
+        }, keyHolder);
+        long customerId = requireGeneratedId(keyHolder);
+        jdbcTemplate.update("INSERT INTO customer_account(customer_id, advance, balance) VALUES (?, 0.00, 0.00)", customerId);
+        return customerId;
     }
 
     @Transactional

@@ -9,6 +9,7 @@ import { handleThermalDispatch } from '../../api/billing/local-print-agent';
 import { OrderListApiService } from '../../api/orders/order-list-api-service';
 import { routerPathNames } from '../../routes/routerPathNames';
 import { RootState } from '../../state/store';
+import { openBillWhatsApp } from '../components/whatsAppBill';
 import { A4Invoice } from './A4Invoice';
 import './BillingPage.css';
 
@@ -1169,6 +1170,23 @@ const BillingPage: React.FC = () => {
     }
   };
 
+  const shareWhatsApp = async (billNo = savedNo || editBillNo || dupeNo) => {
+    if (!billNo) {
+      toast.error('Save the bill first');
+      return;
+    }
+    try {
+      await openBillWhatsApp({
+        billDisplay: billNo,
+        customerName,
+        customerPhone,
+        payable,
+      }, { downloadCard: true });
+    } catch {
+      toast.error('Could not open WhatsApp');
+    }
+  };
+
   const showHistory = async (line: Line) => {
     const res: any = await api.productHistory(line.productId, customerId || undefined);
     setHistoryName(line.name);
@@ -1284,7 +1302,7 @@ const BillingPage: React.FC = () => {
       else if (k === 'r') { e.preventDefault(); newBill(); }
       else if (k === 's') { e.preventDefault(); openSave(); }
       else if (k === 'b') { e.preventDefault(); saveBill(); }
-      else if (k === 'p') { e.preventDefault(); printBill(); }
+      else if (k === 'p') { e.preventDefault(); void shareWhatsApp(); }
       else if (k === 'c') { e.preventDefault(); closeSave(); }
     };
     window.addEventListener('keydown', onKey);
@@ -1831,7 +1849,9 @@ const BillingPage: React.FC = () => {
                     {holding ? (isEditingHold ? 'Updating…' : 'Holding…') : (isEditingHold ? 'Update hold' : 'Hold')}
                   </button>
                 )}
-                <button className="pos-btn pos-btn-outline" type="button" title="Alt+P" onClick={() => printBill(savedNo || editBillNo || dupeNo)}>Print</button>
+                <button className="pos-btn pos-btn-wa" type="button" title="Alt+P" onClick={() => void shareWhatsApp(savedNo || editBillNo || dupeNo)}>
+                  <i className="fab fa-whatsapp" /> WhatsApp
+                </button>
                 <button
                   className={`pos-btn pos-save-primary ${showSavedBill ? 'pos-btn-saved' : ''}`}
                   disabled={saving || paidOver || needsCustomerForDue || showSavedBill}

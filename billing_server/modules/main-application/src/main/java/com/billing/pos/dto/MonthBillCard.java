@@ -11,6 +11,11 @@ public class MonthBillCard {
     private String date;
     private String time;
     private Double payable;
+    private Double paid;
+    private Double balance;
+    private Double cashPaid;
+    private Double bankPaid;
+    private Long customerId;
     private Integer paymentMode;
     private Integer isTaxBill;
     private String stateLabel;

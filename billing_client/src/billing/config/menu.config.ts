@@ -22,6 +22,8 @@ export const MENU_MODULE = {
   credit: 10,
   orderList: 11,
   expense: 12,
+  bills: 200,
+  customerBalance: 140,
 } as const;
 
 export const MENU_SUB = {
@@ -64,7 +66,6 @@ export const MENU_SUB = {
   gstHsn: 137,
   gstPurchase: 138,
   gstPurchaseSummary: 139,
-  customerBalance: 140,
   supplierPayment: 141,
   createUser: 142,
   modulePermission: 143,
@@ -159,6 +160,20 @@ export const billingMenuConfig: MenuItemConfig[] = [
     icon: 'fas fa-file-invoice',
     moduleId: MENU_MODULE.billing,
     url: routerPathNames.billing,
+  },
+  {
+    id: 'bills',
+    name: 'Bills',
+    icon: 'fas fa-receipt',
+    moduleId: MENU_MODULE.bills,
+    url: routerPathNames.bills,
+  },
+  {
+    id: 'customer-balance',
+    name: 'Customers Balance',
+    icon: 'fas fa-wallet',
+    moduleId: MENU_MODULE.customerBalance,
+    url: routerPathNames.credit.customerBalance,
   },
   {
     id: 'master',
@@ -259,7 +274,6 @@ export const billingMenuConfig: MenuItemConfig[] = [
     icon: 'fas fa-money-check-alt',
     moduleId: MENU_MODULE.credit,
     submenus: [
-      { id: 'customer-balance', name: 'Customers Balance', url: routerPathNames.credit.customerBalance, icon: 'fas fa-wallet', moduleId: MENU_SUB.customerBalance },
       { id: 'supplier-payment', name: 'Supplier Payment', url: routerPathNames.credit.supplierPayment, icon: 'fas fa-hand-holding-usd', moduleId: MENU_SUB.supplierPayment },
     ],
   },

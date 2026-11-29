@@ -23,8 +23,11 @@ import org.springframework.stereotype.Service;
 
 import jakarta.annotation.PostConstruct;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -339,6 +342,159 @@ public class BillingReadService {
         );
     }
 
+    public Map<String, Object> searchBills(String from, String to, String billNo, String customer, String phone,
+                                           Long customerId, Integer paymentMode, Integer taxBill, Integer status, int page, int size) {
+        LocalDate fromDate;
+        LocalDate toDate;
+        try {
+            fromDate = LocalDate.parse(from == null ? "" : from.trim());
+            toDate = LocalDate.parse(to == null ? "" : to.trim());
+        } catch (Exception e) {
+            throw new RuntimeException("Select a valid date range");
+        }
+        if (toDate.isBefore(fromDate)) {
+            throw new RuntimeException("To date cannot be before from date");
+        }
+        String companyGstin = "";
+        try {
+            CompanyDetailsData company = adminService.company();
+            if (company != null && company.getGstin() != null) {
+                companyGstin = company.getGstin();
+            }
+        } catch (Exception ignored) {
+            // company row may be missing
+        }
+        String fallbackGstin = companyGstin;
+        String billTerm = nz(billNo);
+        String customerTerm = nz(customer);
+        String phoneTerm = nz(phone);
+        int mode = paymentMode == null ? 0 : paymentMode;
+        int tax = taxBill == null ? 0 : taxBill;
+        int st = status == null ? 0 : status;
+
+        StringBuilder where = new StringBuilder("WHERE a.is_cancelled = 0 AND a.date BETWEEN ? AND ? ");
+        List<Object> args = new ArrayList<>();
+        args.add(fromDate.toString());
+        args.add(toDate.toString());
+        if (!billTerm.isEmpty()) {
+            where.append("AND a.bill_display LIKE ? ");
+            args.add("%" + billTerm + "%");
+        }
+        if (!customerTerm.isEmpty()) {
+            where.append("AND (IFNULL(c.name, '') LIKE ? OR IFNULL(a.cusName, '') LIKE ?) ");
+            args.add("%" + customerTerm + "%");
+            args.add("%" + customerTerm + "%");
+        }
+        if (!phoneTerm.isEmpty()) {
+            where.append("AND (IFNULL(c.phone_number, '') LIKE ? OR IFNULL(a.cusPhn, '') LIKE ?) ");
+            args.add("%" + phoneTerm + "%");
+            args.add("%" + phoneTerm + "%");
+        }
+        if (customerId != null && customerId > 0) {
+            where.append("AND a.customerId = ? ");
+            args.add(customerId);
+        }
+        if (mode == 1 || mode == 2 || mode == 3) {
+            where.append("AND a.paymentMode = ? ");
+            args.add(mode);
+        }
+        if (tax == 1) {
+            where.append("AND a.is_tax_bill = 1 ");
+        } else if (tax == 2) {
+            where.append("AND IFNULL(a.is_tax_bill, 0) <> 1 ");
+        }
+        if (st == 1) {
+            where.append("AND EXISTS(SELECT 1 FROM prod_bill_details d WHERE d.bill_id = a.id AND IFNULL(d.is_exchanged,0)=1) ");
+        } else if (st == 2) {
+            where.append("AND EXISTS(SELECT 1 FROM prod_bill_details d WHERE d.bill_id = a.id AND IFNULL(d.is_exchanged,0)=2) ");
+        } else if (st == 3) {
+            where.append("AND NOT EXISTS(SELECT 1 FROM prod_bill_details d WHERE d.bill_id = a.id AND IFNULL(d.is_exchanged,0)=1) ");
+            where.append("AND NOT EXISTS(SELECT 1 FROM prod_bill_details d WHERE d.bill_id = a.id AND IFNULL(d.is_exchanged,0)=2) ");
+        } else if (st == 4) {
+            where.append("AND IFNULL(a.balance, 0) > 0 ");
+        } else if (st == 5) {
+            where.append("AND IFNULL(a.balance, 0) <= 0 ");
+        }
+
+        String fromJoin = "FROM prod_bill a LEFT JOIN customers c ON c.id = a.customerId ";
+        String listFrom = fromJoin
+                + "LEFT JOIN (SELECT bill_id, SUM(IFNULL(cash,0)) AS cash, SUM(IFNULL(bank,0)) AS bank "
+                + "FROM prod_bill_payment GROUP BY bill_id) pay ON pay.bill_id = a.id ";
+        String select = "SELECT a.id, a.bill_display, a.payable, IFNULL(a.paid, 0) AS paid, IFNULL(a.balance, 0) AS balance, "
+                + "a.date, a.time, a.paymentMode, a.is_tax_bill, IFNULL(a.exchPoint, 0) AS exch_point, "
+                + "IFNULL(a.customerId, 0) AS customer_id, "
+                + "IFNULL(c.name, a.cusName) AS customer_name, "
+                + "IFNULL(c.phone_number, a.cusPhn) AS phone, "
+                + "IFNULL(c.gstin, '') AS gstin, "
+                + "IFNULL(pay.cash, 0) AS cash_paid, IFNULL(pay.bank, 0) AS bank_paid, "
+                + "EXISTS(SELECT 1 FROM prod_bill_details d WHERE d.bill_id = a.id AND IFNULL(d.is_exchanged,0)=1) AS exchanged, "
+                + "EXISTS(SELECT 1 FROM prod_bill_details d WHERE d.bill_id = a.id AND IFNULL(d.is_exchanged,0)=2) AS returned "
+                + listFrom + where + "ORDER BY a.date DESC, a.time DESC, a.id DESC";
+
+        PageResult<MonthBillCard> bills = JdbcPageHelper.query(
+                jdbcTemplate,
+                select,
+                (rs, i) -> {
+                    MonthBillCard row = new MonthBillCard();
+                    row.setBillId(rs.getLong("id"));
+                    row.setBillDisplay(rs.getString("bill_display"));
+                    String name = nz(rs.getString("customer_name"));
+                    row.setCustomerName("-".equals(name) ? "" : name);
+                    String phoneVal = nz(rs.getString("phone"));
+                    row.setCustomerPhone("-".equals(phoneVal) ? "" : phoneVal);
+                    row.setDate(String.valueOf(rs.getDate("date")));
+                    row.setTime(String.valueOf(rs.getTime("time")));
+                    row.setPayable(rs.getDouble("payable"));
+                    row.setPaid(rs.getDouble("paid"));
+                    row.setBalance(rs.getDouble("balance"));
+                    row.setCashPaid(rs.getDouble("cash_paid"));
+                    row.setBankPaid(rs.getDouble("bank_paid"));
+                    row.setExchPoint(rs.getDouble("exch_point"));
+                    row.setCustomerId(rs.getLong("customer_id"));
+                    row.setPaymentMode(rs.getInt("paymentMode"));
+                    row.setIsTaxBill(rs.getInt("is_tax_bill"));
+                    row.setExchanged(rs.getInt("exchanged") == 1);
+                    row.setReturned(rs.getInt("returned") == 1);
+                    String gstin = nz(rs.getString("gstin"));
+                    if (gstin.isEmpty()) {
+                        gstin = fallbackGstin;
+                    }
+                    row.setStateLabel(gstStateLabel(gstin));
+                    return row;
+                },
+                page,
+                size,
+                args.toArray()
+        );
+
+        Map<String, Object> summary = jdbcTemplate.query(
+                "SELECT COUNT(*) AS cnt, IFNULL(SUM(a.payable),0) AS payable, IFNULL(SUM(a.paid),0) AS paid, "
+                        + "IFNULL(SUM(a.balance),0) AS balance "
+                        + fromJoin + where,
+                rs -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    if (!rs.next()) {
+                        row.put("count", 0);
+                        row.put("payable", 0d);
+                        row.put("paid", 0d);
+                        row.put("balance", 0d);
+                        return row;
+                    }
+                    row.put("count", rs.getLong("cnt"));
+                    row.put("payable", rs.getDouble("payable"));
+                    row.put("paid", rs.getDouble("paid"));
+                    row.put("balance", rs.getDouble("balance"));
+                    return row;
+                },
+                args.toArray()
+        );
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("bills", bills);
+        data.put("summary", summary == null ? Map.of("count", 0, "payable", 0, "paid", 0, "balance", 0) : summary);
+        return data;
+    }
+
     public EditBillLoadData editBill(String billNo) {
         String no = billNo == null ? "" : billNo.trim();
         if (no.isEmpty()) {
@@ -465,12 +621,14 @@ public class BillingReadService {
         List<PrintBillData> headers = jdbcTemplate.query(
                 "SELECT b.id, b.bill_display, b.cusName, b.cusPhn, b.DATE, b.TIME, b.total, b.prodDisc, b.extraDisc, " +
                         "IFNULL(b.exchPoint, 0) AS exchPoint, b.payable, b.paid, b.balance, b.paymentMode, b.paymentType, b.is_tax_bill, " +
+                        "IFNULL(b.customerId, 0) AS customer_id, IFNULL(b.currentBalance, b.balance) AS current_balance, " +
                         "c.name AS cust_name, c.phone_number, c.address, c.gstin " +
                         "FROM prod_bill b LEFT JOIN customers c ON c.id = b.customerId " +
                         "WHERE b.bill_display = ? AND b.is_cancelled = 0",
                 (rs, i) -> {
                     PrintBillData data = new PrintBillData();
                     data.setBillId(rs.getLong("id"));
+                    data.setCustomerId(rs.getLong("customer_id"));
                     data.setBillDisplay(rs.getString("bill_display"));
                     String custName = nz(rs.getString("cust_name"));
                     data.setCustomerName(custName.isEmpty() ? nz(rs.getString("cusName")) : custName);
@@ -490,6 +648,8 @@ public class BillingReadService {
                     data.setPaymentMode(rs.getInt("paymentMode"));
                     data.setPaymentType(rs.getInt("paymentType"));
                     data.setIsTaxBill(rs.getInt("is_tax_bill"));
+                    data.setOldBalance(0d);
+                    data.setFinalBalance(rs.getDouble("current_balance"));
                     return data;
                 },
                 billNo
@@ -498,6 +658,7 @@ public class BillingReadService {
             throw new RuntimeException("Bill not found");
         }
         PrintBillData bill = headers.get(0);
+        attachAccountBalances(bill);
         CompanyDetailsData company = adminService.company();
         bill.setPrintType(company.getPrintType() == null ? 1 : company.getPrintType());
         bill.setPrinterName(nz(company.getPrinterName()));
@@ -616,6 +777,78 @@ public class BillingReadService {
         bill.setCompanyAddress(nz(company.getAddress()));
         bill.setCompanyGstin(nz(company.getGstin()));
         bill.setCompanyBankDetails(nz(company.getBankDetails()));
+    }
+
+    private void attachAccountBalances(PrintBillData bill) {
+        double thisDue = bill.getBalance() == null ? 0d : Math.max(0d, bill.getBalance());
+        long customerId = resolveCustomerForPrint(bill);
+        if (customerId > 0) {
+            bill.setCustomerId(customerId);
+        }
+        double account = customerAccountBalance(customerId);
+        // Customer details (customer_account) is the source of old/final due.
+        // If this bill still has unpaid that is already inside the account, take it out of old.
+        double oldBal = account;
+        if (thisDue > 0.001 && account + 0.001 >= thisDue) {
+            oldBal = account - thisDue;
+        }
+        if (oldBal < 0) {
+            oldBal = 0;
+        }
+        bill.setOldBalance(oldBal);
+        bill.setFinalBalance(oldBal + thisDue);
+    }
+
+    private long resolveCustomerForPrint(PrintBillData bill) {
+        long id = bill.getCustomerId() == null ? 0L : bill.getCustomerId();
+        if (id > 0) {
+            Integer exists = jdbcTemplate.query(
+                    "SELECT 1 FROM customers WHERE id = ? AND IFNULL(is_active, 1) = 1 LIMIT 1",
+                    rs -> rs.next() ? 1 : 0,
+                    id
+            );
+            if (exists != null && exists > 0) {
+                return id;
+            }
+        }
+        String phone = nz(bill.getCustomerPhone()).replaceAll("\\D", "");
+        if (phone.length() >= 10) {
+            String last10 = phone.substring(phone.length() - 10);
+            List<Long> byPhone = jdbcTemplate.query(
+                    "SELECT id FROM customers WHERE is_active = 1 "
+                            + "AND RIGHT(REPLACE(REPLACE(IFNULL(phone_number,''), '-', ''), ' ', ''), 10) = ? "
+                            + "ORDER BY id DESC LIMIT 1",
+                    (rs, i) -> rs.getLong(1),
+                    last10
+            );
+            if (!byPhone.isEmpty()) {
+                return byPhone.get(0);
+            }
+        }
+        String name = nz(bill.getCustomerName());
+        if (!name.isEmpty() && !"-".equals(name)) {
+            List<Long> byName = jdbcTemplate.query(
+                    "SELECT id FROM customers WHERE is_active = 1 AND name = ? ORDER BY id DESC LIMIT 1",
+                    (rs, i) -> rs.getLong(1),
+                    name
+            );
+            if (!byName.isEmpty()) {
+                return byName.get(0);
+            }
+        }
+        return 0L;
+    }
+
+    private double customerAccountBalance(long customerId) {
+        if (customerId <= 0) {
+            return 0d;
+        }
+        Double account = jdbcTemplate.query(
+                "SELECT IFNULL(balance, 0) FROM customer_account WHERE customer_id = ?",
+                rs -> rs.next() ? rs.getDouble(1) : 0d,
+                customerId
+        );
+        return account == null ? 0d : account;
     }
 
     private void attachPayments(PrintBillData bill) {

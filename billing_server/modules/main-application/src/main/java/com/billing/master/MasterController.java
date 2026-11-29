@@ -117,8 +117,7 @@ public class MasterController {
 
     @PostMapping("/customers")
     public ResponseDO saveCustomer(@RequestBody CustomerSaveRequest request) {
-        masterService.saveCustomer(request);
-        return ok(true);
+        return ok(masterService.saveCustomer(request));
     }
 
     @PostMapping("/customers/{id}/block")

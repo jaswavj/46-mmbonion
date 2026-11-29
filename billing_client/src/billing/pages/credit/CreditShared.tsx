@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import { creditApi, creditData, creditError } from '../../../api/credit/credit-api-service';
+import { masterApi, masterData, masterError } from '../../../api/master/master-api-service';
 import '../master/Master.css';
 import './Credit.css';
 
@@ -52,6 +53,16 @@ export const CreditIndex: React.FC<{ kind: PartyKind }> = ({ kind }) => {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<SearchHit | null>(null);
   const [dueOpen, setDueOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [addBusy, setAddBusy] = useState(false);
+  const [addForm, setAddForm] = useState({
+    name: '',
+    phone: '',
+    address: '',
+    gstin: '',
+    isGst: 0,
+    isEligibleForCommission: 0,
+  });
   const timer = useRef<number | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
@@ -67,6 +78,15 @@ export const CreditIndex: React.FC<{ kind: PartyKind }> = ({ kind }) => {
   useEffect(() => {
     load();
   }, [kind]);
+
+  useEffect(() => {
+    if (!addOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !addBusy) setAddOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [addOpen, addBusy]);
 
   useEffect(() => {
     const onDoc = (e: MouseEvent) => {
@@ -105,15 +125,69 @@ export const CreditIndex: React.FC<{ kind: PartyKind }> = ({ kind }) => {
     navigate(isCustomer ? `/app/credit/customer-balance?id=${id}` : `/app/credit/supplier-payment?id=${id}`);
   };
 
+  const resetAddForm = () =>
+    setAddForm({ name: '', phone: '', address: '', gstin: '', isGst: 0, isEligibleForCommission: 0 });
+
+  const saveNewCustomer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!addForm.name.trim()) {
+      toast.warning('Customer name is required');
+      return;
+    }
+    if (addForm.isGst && addForm.gstin.trim().length !== 15) {
+      toast.warning('GSTIN must be exactly 15 characters');
+      return;
+    }
+    setAddBusy(true);
+    try {
+      const name = addForm.name.trim();
+      const phone = addForm.phone.trim();
+      const res = await masterApi.saveCustomer({
+        name,
+        phone,
+        address: addForm.address.trim(),
+        gstin: addForm.isGst ? addForm.gstin.trim() : '',
+        isGst: addForm.isGst,
+        isEligibleForCommission: addForm.isEligibleForCommission,
+      });
+      const data = masterData<number | boolean>(res);
+      const created = typeof data === 'number' ? data : 0;
+      toast.success('Customer added successfully');
+      setAddOpen(false);
+      resetAddForm();
+      await load();
+      if (created > 0) {
+        openAccount(created);
+        return;
+      }
+      const q = phone || name;
+      const found = creditData<SearchHit[]>(
+        /^\d+$/.test(q) ? await creditApi.searchCustomers(undefined, q) : await creditApi.searchCustomers(q)
+      ) || [];
+      if (found[0]?.id) openAccount(found[0].id);
+    } catch (err) {
+      toast.error(masterError(err, 'Could not add customer'));
+    } finally {
+      setAddBusy(false);
+    }
+  };
+
   const totals = summary?.totals;
   const party = isCustomer ? 'Customer' : 'Supplier';
 
   return (
     <div className="mst-page crd-narrow crd-index">
-      <h2 className="mst-title">
-        <i className={isCustomer ? 'fas fa-wallet' : 'fas fa-hand-holding-usd'} />
-        {isCustomer ? 'Customers Balance' : 'Supplier Payment'}
-      </h2>
+      <div className="crd-title-row">
+        <h2 className="mst-title">
+          <i className={isCustomer ? 'fas fa-wallet' : 'fas fa-hand-holding-usd'} />
+          {isCustomer ? 'Customers Balance' : 'Supplier Payment'}
+        </h2>
+        {isCustomer && (
+          <button className="mst-btn mst-btn-primary" type="button" onClick={() => { resetAddForm(); setAddOpen(true); }}>
+            <i className="fas fa-user-plus" /> Add Customer
+          </button>
+        )}
+      </div>
       <div className="crd-stats">
         <div className="mst-card crd-stat">
           <div className="crd-stat-l">Due {isCustomer ? 'Customers' : 'Suppliers'}</div>
@@ -220,6 +294,81 @@ export const CreditIndex: React.FC<{ kind: PartyKind }> = ({ kind }) => {
                 </tbody>
               </table>
             </div>
+          </div>
+        </div>
+      )}
+
+      {addOpen && isCustomer && (
+        <div className="crd-modal" onClick={() => !addBusy && setAddOpen(false)}>
+          <div className="crd-modal-box crd-add-pop" onClick={(e) => e.stopPropagation()}>
+            <div className="crd-modal-h">
+              <div style={{ fontWeight: 800 }}>
+                <i className="fas fa-user-plus" style={{ marginRight: 8 }} />
+                Add Customer
+              </div>
+              <button className="mst-icon-btn" type="button" disabled={addBusy} onClick={() => setAddOpen(false)}>&times;</button>
+            </div>
+            <form className="crd-modal-body mst-form" onSubmit={saveNewCustomer} style={{ padding: 16 }}>
+              <div className="mst-fg">
+                <label>Customer Name <span className="req">*</span></label>
+                <input
+                  className="mst-inp"
+                  autoFocus
+                  value={addForm.name}
+                  onChange={(e) => setAddForm({ ...addForm, name: e.target.value })}
+                />
+              </div>
+              <div className="mst-fg">
+                <label>Phone Number</label>
+                <input
+                  className="mst-inp"
+                  value={addForm.phone}
+                  onChange={(e) => setAddForm({ ...addForm, phone: e.target.value })}
+                />
+              </div>
+              <label className="mst-check">
+                <input
+                  type="checkbox"
+                  checked={addForm.isGst === 1}
+                  onChange={(e) => setAddForm({ ...addForm, isGst: e.target.checked ? 1 : 0, gstin: e.target.checked ? addForm.gstin : '' })}
+                />
+                GST Registered
+              </label>
+              <div className="mst-fg">
+                <label>GSTIN {addForm.isGst === 1 && <span className="req">*</span>}</label>
+                <input
+                  className="mst-inp"
+                  maxLength={15}
+                  disabled={addForm.isGst !== 1}
+                  value={addForm.gstin}
+                  onChange={(e) => setAddForm({ ...addForm, gstin: e.target.value })}
+                />
+              </div>
+              <div className="mst-fg span-2">
+                <label>Address</label>
+                <textarea
+                  className="mst-area"
+                  value={addForm.address}
+                  onChange={(e) => setAddForm({ ...addForm, address: e.target.value })}
+                />
+              </div>
+              <label className="mst-check span-2">
+                <input
+                  type="checkbox"
+                  checked={addForm.isEligibleForCommission === 1}
+                  onChange={(e) => setAddForm({ ...addForm, isEligibleForCommission: e.target.checked ? 1 : 0 })}
+                />
+                Eligible for commission
+              </label>
+              <div className="mst-actions span-2">
+                <button className="mst-btn mst-btn-primary" disabled={addBusy} type="submit">
+                  {addBusy ? 'Saving…' : 'Save Customer'}
+                </button>
+                <button className="mst-btn mst-btn-outline" type="button" disabled={addBusy} onClick={() => setAddOpen(false)}>
+                  Cancel
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
@@ -407,86 +556,84 @@ export const CreditAccount: React.FC<{ kind: PartyKind; id: number }> = ({ kind,
         </div>
       </div>
       <div className="crd-layout">
-        <div className="crd-left">
-          <div className="crd-stats">
-            <div className="mst-card crd-stat">
-              <div className="crd-stat-l">{isCustomer ? 'Total Bills' : 'Total Purchases'}</div>
-              <div className="crd-stat-v">{account.count}</div>
-            </div>
-            <div className="mst-card crd-stat">
-              <div className="crd-stat-l">Advance</div>
-              <div className="crd-stat-v ok">{money(account.advance)}</div>
-            </div>
-            <div className="mst-card crd-stat">
-              <div className="crd-stat-l">Account Balance</div>
-              <div className={`crd-stat-v ${account.balance > 0 ? 'due' : 'ok'}`}>{money(account.balance)}</div>
-            </div>
+        <div className="crd-stats">
+          <div className="mst-card crd-stat">
+            <div className="crd-stat-l">{isCustomer ? 'Total Bills' : 'Total Purchases'}</div>
+            <div className="crd-stat-v">{account.count}</div>
           </div>
-          <div className="mst-card">
-            <div className="mst-card-h">Transactions</div>
-            <div className="mst-table-wrap">
-              <table className="mst-table">
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    <th>Type</th>
-                    <th>{isCustomer ? 'Bill No' : 'GRN No'}</th>
-                    <th className="num">Payable / Amt</th>
-                    <th className="num">Paid</th>
-                    <th className="num">Pending</th>
-                    <th>Date / Time</th>
-                    <th>{isCustomer ? 'Biller' : 'User'}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {account.timeline.length === 0 ? (
-                    <tr><td colSpan={8} className="mst-empty">No transactions found.</td></tr>
-                  ) : (
-                    account.timeline.map((row, i) => {
-                      const type = (row.type || '').toUpperCase();
-                      const pending = row.pending || 0;
-                      const hasPend = (type === 'BILL' || type === 'PURCHASE') && pending > 0.005;
-                      const rowClass =
-                        type === 'RETURN' ? 'crd-row-return'
-                          : type === 'OLD_DUE' ? 'crd-row-old'
-                            : type === 'ADVANCE' ? 'crd-row-adv'
-                              : type === 'COLLECTION' ? 'crd-row-col'
-                                : hasPend ? 'crd-row-due' : '';
-                      const badge =
-                        type === 'BILL' ? (hasPend ? 'bill-due' : 'bill')
-                          : type === 'PURCHASE' ? (hasPend ? 'purchase-due' : 'purchase')
-                            : type === 'RETURN' ? 'return'
-                              : type === 'OLD_DUE' ? 'old'
-                                : type === 'ADVANCE' ? 'adv' : 'col';
-                      const label =
-                        type === 'COLLECTION' && !isCustomer ? 'PAYMENT'
-                          : type.replace('_', ' ');
-                      return (
-                        <tr key={`${type}-${i}-${row.date}-${row.time}`} className={rowClass}>
-                          <td>{i + 1}</td>
-                          <td><span className={`crd-badge ${badge}`}>{label}</span></td>
-                          <td>
-                            {row.docNo || row.notes
-                              ? <span style={{ fontWeight: row.docNo ? 600 : 400, fontSize: row.docNo ? undefined : 11 }}>{row.docNo || row.notes}</span>
-                              : <span style={{ opacity: 0.35 }}>—</span>}
-                          </td>
-                          <td className="num">{num(row.amount)}</td>
-                          <td className="num">{num(row.paid)}</td>
-                          <td className="num" style={{ color: hasPend || (type === 'OLD_DUE') || pending > 0 ? '#dc2626' : '#16a34a', fontWeight: 700 }}>
-                            {num(row.pending)}
-                          </td>
-                          <td style={{ whiteSpace: 'nowrap' }}>
-                            {row.date}
-                            {row.time ? <><br /><span style={{ fontSize: 10, opacity: 0.6 }}>{row.time}</span></> : null}
-                          </td>
-                          <td>{row.userName}</td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
+          <div className="mst-card crd-stat">
+            <div className="crd-stat-l">Advance</div>
+            <div className="crd-stat-v ok">{money(account.advance)}</div>
+          </div>
+          <div className="mst-card crd-stat">
+            <div className="crd-stat-l">Account Balance</div>
+            <div className={`crd-stat-v ${account.balance > 0 ? 'due' : 'ok'}`}>{money(account.balance)}</div>
+          </div>
+        </div>
+        <div className="crd-tx mst-card">
+          <div className="mst-card-h">Transactions</div>
+          <div className="mst-table-wrap">
+            <table className="mst-table mst-mobile-cards">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Type</th>
+                  <th>{isCustomer ? 'Bill No' : 'GRN No'}</th>
+                  <th className="num">Payable / Amt</th>
+                  <th className="num">Paid</th>
+                  <th className="num">Pending</th>
+                  <th>Date / Time</th>
+                  <th>{isCustomer ? 'Biller' : 'User'}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {account.timeline.length === 0 ? (
+                  <tr><td colSpan={8} className="mst-empty">No transactions found.</td></tr>
+                ) : (
+                  account.timeline.map((row, i) => {
+                    const type = (row.type || '').toUpperCase();
+                    const pending = row.pending || 0;
+                    const hasPend = (type === 'BILL' || type === 'PURCHASE') && pending > 0.005;
+                    const rowClass =
+                      type === 'RETURN' ? 'crd-row-return'
+                        : type === 'OLD_DUE' ? 'crd-row-old'
+                          : type === 'ADVANCE' ? 'crd-row-adv'
+                            : type === 'COLLECTION' ? 'crd-row-col'
+                              : hasPend ? 'crd-row-due' : '';
+                    const badge =
+                      type === 'BILL' ? (hasPend ? 'bill-due' : 'bill')
+                        : type === 'PURCHASE' ? (hasPend ? 'purchase-due' : 'purchase')
+                          : type === 'RETURN' ? 'return'
+                            : type === 'OLD_DUE' ? 'old'
+                              : type === 'ADVANCE' ? 'adv' : 'col';
+                    const label =
+                      type === 'COLLECTION' && !isCustomer ? 'PAYMENT'
+                        : type.replace('_', ' ');
+                    return (
+                      <tr key={`${type}-${i}-${row.date}-${row.time}`} className={rowClass}>
+                        <td data-role="index">{i + 1}</td>
+                        <td data-role="title" data-label="Type"><span className={`crd-badge ${badge}`}>{label}</span></td>
+                        <td data-label={isCustomer ? 'Bill No' : 'GRN No'}>
+                          {row.docNo || row.notes
+                            ? <span style={{ fontWeight: row.docNo ? 600 : 400, fontSize: row.docNo ? undefined : 11 }}>{row.docNo || row.notes}</span>
+                            : <span style={{ opacity: 0.35 }}>—</span>}
+                        </td>
+                        <td className="num" data-label="Payable / Amt">{num(row.amount)}</td>
+                        <td className="num" data-label="Paid">{num(row.paid)}</td>
+                        <td className="num" data-label="Pending" style={{ color: hasPend || (type === 'OLD_DUE') || pending > 0 ? '#dc2626' : '#16a34a', fontWeight: 700 }}>
+                          {num(row.pending)}
+                        </td>
+                        <td data-label="Date / Time" style={{ whiteSpace: 'nowrap' }}>
+                          {row.date}
+                          {row.time ? <><br /><span style={{ fontSize: 10, opacity: 0.6 }}>{row.time}</span></> : null}
+                        </td>
+                        <td data-label={isCustomer ? 'Biller' : 'User'}>{row.userName}</td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
         <div className="crd-right">

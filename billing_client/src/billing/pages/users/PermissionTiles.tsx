@@ -1,14 +1,36 @@
 import React from 'react';
+import { billingMenuConfig } from '../../config/menu.config';
 
 export type PermItem = {
   id: number;
   name: string;
   isGroup?: number;
   groupId?: number;
+  is_group?: number;
+  group_id?: number;
 };
+
+const groupFlag = (item: PermItem) => Number(item.isGroup ?? item.is_group ?? 0);
+const parentId = (item: PermItem) => Number(item.groupId ?? item.group_id ?? 0);
+
+const menuRank = (() => {
+  const ids: number[] = [];
+  const walk = (list: typeof billingMenuConfig) => {
+    for (const item of list) {
+      if (item.moduleId != null) ids.push(item.moduleId);
+      if (item.submenus) walk(item.submenus);
+    }
+  };
+  walk(billingMenuConfig);
+  return (id: number) => {
+    const i = ids.indexOf(id);
+    return i < 0 ? 10000 + id : i;
+  };
+})();
 
 export const permIcon = (name: string) => {
   const n = (name || '').toLowerCase();
+  if (n.includes('balance') || n.includes('wallet')) return 'fas fa-wallet';
   if (n.includes('bill') && n.includes('stock')) return 'fas fa-box-open';
   if (n.includes('bill')) return 'fas fa-file-invoice';
   if (n.includes('master')) return 'fas fa-box';
@@ -36,17 +58,18 @@ export const permIcon = (name: string) => {
 type Group = { group: PermItem; children: PermItem[] };
 
 const toGroups = (items: PermItem[]): Group[] | null => {
-  const hasTree = items.some((i) => Number(i.isGroup) === 1 || Number(i.groupId) > 0);
+  const hasTree = items.some((i) => groupFlag(i) === 1 || parentId(i) > 0);
   if (!hasTree) return null;
-  const mains = items.filter((i) => Number(i.isGroup) === 1 || (Number(i.groupId || 0) === 0 && Number(i.isGroup) !== 0));
-  return mains.map((group) => ({
+  // Main menus: is_group=1, including groups with no children (Bills, Customers Balance).
+  const mains = items.filter((i) => groupFlag(i) === 1 || parentId(i) === 0);
+  const grouped = mains.map((group) => ({
     group,
-    children: items.filter((i) => Number(i.isGroup) === 0 && Number(i.groupId) === group.id),
-  })).concat(
-    items
-      .filter((i) => Number(i.isGroup) === 0 && Number(i.groupId) > 0 && !mains.some((g) => g.id === Number(i.groupId)))
-      .map((child) => ({ group: child, children: [] as PermItem[] }))
-  );
+    children: items.filter((i) => i.id !== group.id && groupFlag(i) !== 1 && parentId(i) === group.id),
+  }));
+  const orphaned = items
+    .filter((i) => groupFlag(i) !== 1 && parentId(i) > 0 && !mains.some((g) => g.id === parentId(i)))
+    .map((child) => ({ group: child, children: [] as PermItem[] }));
+  return [...grouped, ...orphaned].sort((a, b) => menuRank(a.group.id) - menuRank(b.group.id));
 };
 
 type Props = {
@@ -126,8 +149,15 @@ const PermissionTiles: React.FC<Props> = ({ items, selected, onToggle, onSet, em
         const some = onCount > 0 && !groupOn;
         if (g.children.length === 0) {
           return (
-            <div key={g.group.id} className="usr-perm-group usr-perm-leaf">
-              <Tile item={g.group} on={selected.includes(g.group.id)} onToggle={onToggle} />
+            <div key={g.group.id} className={`usr-perm-group usr-perm-leaf${groupOn ? ' on' : ''}`}>
+              <button type="button" className="usr-perm-head" onClick={() => onToggle(g.group.id)} aria-pressed={groupOn}>
+                <span className="usr-tile-ico"><i className={permIcon(g.group.name)} /></span>
+                <span className="usr-perm-head-txt">
+                  <strong>{g.group.name}</strong>
+                  <em>Main menu</em>
+                </span>
+                <i className={`usr-tile-mark fas ${groupOn ? 'fa-check-circle' : 'fa-circle'}`} />
+              </button>
             </div>
           );
         }

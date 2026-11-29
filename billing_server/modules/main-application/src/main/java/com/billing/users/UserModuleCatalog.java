@@ -30,6 +30,8 @@ public class UserModuleCatalog {
             {10, "Credit Management", 1, 0},
             {11, "Order list", 1, 0},
             {12, "Expense", 1, 0},
+            {200, "Bills", 1, 0},
+            {140, "Customers Balance", 1, 0},
 
             {101, "Category", 0, 2},
             {102, "Brands", 0, 2},
@@ -75,7 +77,6 @@ public class UserModuleCatalog {
             {138, "Purchase GST", 0, 6},
             {139, "Purchase GST Summary", 0, 6},
 
-            {140, "Customers Balance", 0, 10},
             {141, "Supplier Payment", 0, 10},
 
             {142, "Create User", 0, 4},
@@ -104,9 +105,44 @@ public class UserModuleCatalog {
             upsert((int) row[0], (String) row[1], (int) row[2], (int) row[3]);
         }
         try {
-            jdbcTemplate.execute("ALTER TABLE user_modules AUTO_INCREMENT = 200");
+            grantBillsToBillingUsers();
+            grantCustomerBalanceToCreditUsers();
+            jdbcTemplate.execute("ALTER TABLE user_modules AUTO_INCREMENT = 201");
         } catch (Exception ignored) {
             // shop DBs without ALTER privilege still have the seeded rows
+        }
+    }
+
+    /** Keep Customers Balance visible after it moved out of Credit Management. */
+    private void grantCustomerBalanceToCreditUsers() {
+        try {
+            jdbcTemplate.update(
+                    "INSERT INTO user_permission (module_id, uid, date, time) "
+                            + "SELECT 140, uid, CURDATE(), CURTIME() FROM user_permission p "
+                            + "WHERE p.module_id = 10 AND NOT EXISTS ("
+                            + "SELECT 1 FROM user_permission x WHERE x.module_id = 140 AND x.uid = p.uid)"
+            );
+        } catch (Exception ignored) {
+            // permission table may differ on older shops
+        }
+    }
+
+    /** First boot after adding Bills: copy Billing grants so the new menu is visible. */
+    private void grantBillsToBillingUsers() {
+        try {
+            Integer granted = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM user_permission WHERE module_id = 200",
+                    Integer.class
+            );
+            if (granted != null && granted > 0) {
+                return;
+            }
+            jdbcTemplate.update(
+                    "INSERT INTO user_permission (module_id, uid, date, time) "
+                            + "SELECT 200, uid, CURDATE(), CURTIME() FROM user_permission WHERE module_id = 1"
+            );
+        } catch (Exception ignored) {
+            // permission table may differ on older shops
         }
     }
 

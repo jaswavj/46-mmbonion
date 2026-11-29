@@ -117,6 +117,16 @@
   border-color: #dc2626;
 }
 
+.pos-btn-wa {
+  background: #16a34a;
+  color: #fff;
+  border-color: #16a34a;
+}
+
+.pos-btn-wa:hover {
+  background: #15803d;
+}
+
 .pos-banner-edit {
   background: #dbeafe;
   color: #1e3a8a;
@@ -990,7 +1000,8 @@
     font-size: 15px;
   }
 
-  .pos-save-modal .pos-acts-end .pos-btn-outline {
+  .pos-save-modal .pos-acts-end .pos-btn-outline,
+  .pos-save-modal .pos-acts-end .pos-btn-wa {
     min-height: 44px;
     font-size: 13px;
     padding-left: 6px;

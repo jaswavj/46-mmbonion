@@ -74,9 +74,11 @@
 }
 
 .usr-perm-leaf {
-  border: 0;
-  padding: 0;
-  background: transparent;
+  padding: 4px 8px;
+}
+
+.usr-perm-leaf .usr-perm-head {
+  padding: 6px 4px;
 }
 
 .usr-perm-head {

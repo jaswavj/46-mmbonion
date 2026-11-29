@@ -2,6 +2,7 @@ export const routerPathNames = {
   login: '/login',
   dashboard: '/app/dashboard',
   billing: '/app/billing',
+  bills: '/app/bills',
   master: {
     category: '/app/master/category',
     brands: '/app/master/brands',
